@@ -1,157 +1,70 @@
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { bookVisit, clinics, demoDay, demoPatient, freeSlots, saveProtocol, visitsForClinic } from './demo';
+import { useEffect, useState } from 'react';
+import { BackHandler, Text } from 'react-native';
+import { bookVisit, clinics, freeSlots, saveProtocol, visitsForClinic } from './demo';
 import type { Clinic, Visit } from './demo';
+import { Booking, ClinicPicker, Dashboard, VisitDetails, VisitList, Welcome } from './screens';
+import type { Role } from './screens';
+import { Page, ui } from './ui';
 
-type Screen = 'book' | 'visits' | 'schedule';
-
-function Button({ label, selected, disabled, onPress }: {
-  label: string;
-  selected?: boolean;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected, disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={[styles.button, selected && styles.selected, disabled && styles.disabled]}
-    >
-      <Text style={[styles.label, selected && styles.selectedLabel]}>{label}</Text>
-    </Pressable>
-  );
-}
+type Route =
+  | { screen: 'welcome' | 'dashboard' | 'clinics' | 'booking' | 'visits' }
+  | { screen: 'visit'; id: string };
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>('book');
+  const [routes, setRoutes] = useState<Route[]>([{ screen: 'welcome' }]);
+  const [role, setRole] = useState<Role>('patient');
   const [clinic, setClinic] = useState<Clinic>(clinics[0]);
   const [visits, setVisits] = useState<readonly Visit[]>([]);
-  const [slot, setSlot] = useState<string>();
-  const [editing, setEditing] = useState<string>();
-  const [draft, setDraft] = useState('');
 
-  const availableSlots = freeSlots(visits, clinic);
+  const route = routes[routes.length - 1];
   const clinicVisits = visitsForClinic(visits, clinic);
-  const isDoctor = screen === 'schedule';
+  const go = (next: Route) => setRoutes((current) => [...current, next]);
+  const back = () => setRoutes((current) => current.length > 1 ? current.slice(0, -1) : current);
+  const chooseClinic = () => go({ screen: 'clinics' });
+  const openBooking = () => go({ screen: 'booking' });
+  const openVisits = () => go({ screen: 'visits' });
 
-  function navigate(nextScreen: Screen) {
-    setScreen(nextScreen);
-    setSlot(undefined);
-    setEditing(undefined);
-    setDraft('');
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (routes.length === 1) return false;
+      setRoutes((current) => current.slice(0, -1));
+      return true;
+    });
+    return () => subscription.remove();
+  }, [routes.length]);
+
+  switch (route.screen) {
+    case 'welcome':
+      return <Welcome onRole={(next) => {
+        setRole(next);
+        go({ screen: 'dashboard' });
+      }} />;
+    case 'dashboard':
+      return <Dashboard role={role} clinic={clinic} count={clinicVisits.length}
+        onBack={back} onClinic={chooseClinic} onBook={openBooking} onList={openVisits} />;
+    case 'clinics':
+      return <ClinicPicker onBack={back} onSelect={(next) => {
+        setClinic(next);
+        back();
+      }} />;
+    case 'booking':
+      return <Booking key={clinic.id} clinic={clinic} slots={freeSlots(visits, clinic)} onBack={back} onClinic={chooseClinic}
+        onBook={(time) => {
+          setVisits((current) => bookVisit(current, clinic, time));
+          setRoutes([{ screen: 'welcome' }, { screen: 'dashboard' }, { screen: 'visits' }]);
+        }} />;
+    case 'visits':
+      return <VisitList role={role} clinic={clinic} visits={clinicVisits} onBack={back}
+        onOpen={(id) => go({ screen: 'visit', id })} onBook={openBooking} onClinic={chooseClinic} />;
+    case 'visit': {
+      const visit = clinicVisits.find((item) => item.id === route.id);
+      if (!visit) {
+        return <Page title="Визит недоступен" onBack={back}><Text style={ui.body}>Откройте другой визит из списка записей.</Text></Page>;
+      }
+      return <VisitDetails key={visit.id} role={role} clinic={clinic} visit={visit} onBack={back}
+        onSave={(draft) => {
+          if (role === 'doctor') setVisits((current) => saveProtocol(current, clinic, visit.id, draft));
+        }} />;
+    }
   }
-
-  function confirmBooking() {
-    if (!slot) return;
-    setVisits((current) => bookVisit(current, clinic, slot));
-    navigate('visits');
-  }
-
-  function confirmProtocol(visitId: string) {
-    if (!draft.trim()) return;
-    setVisits((current) => saveProtocol(current, clinic, visitId, draft));
-    setEditing(undefined);
-    setDraft('');
-  }
-
-  return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Text style={styles.brand}>MyDoc</Text>
-      <Text style={styles.secondary}>Учебный режим. Данные вымышлены и очищаются после перезапуска.</Text>
-      <View style={styles.row}>
-        <Button label="Пациент" selected={!isDoctor} onPress={() => navigate('book')} />
-        <Button label="Врач" selected={isDoctor} onPress={() => navigate('schedule')} />
-      </View>
-      <View style={styles.row}>
-        {clinics.map((item) => (
-          <Button key={item.id} label={item.name} selected={item.id === clinic.id} onPress={() => {
-            if (item.id === clinic.id) return;
-            setClinic(item);
-            navigate(screen);
-          }} />
-        ))}
-      </View>
-      <Text style={styles.secondary}>{clinic.branch}</Text>
-
-      {!isDoctor && (
-        <View style={styles.row}>
-          <Button label="Записаться" selected={screen === 'book'} onPress={() => navigate('book')} />
-          <Button label="Мои визиты" selected={screen === 'visits'} onPress={() => navigate('visits')} />
-        </View>
-      )}
-
-      {screen === 'book' ? (
-        <View style={styles.card}>
-          <Text accessibilityRole="header" style={styles.heading}>{clinic.service}</Text>
-          <Text style={styles.body}>{clinic.doctor} · {demoDay}</Text>
-          <Text style={styles.secondary}>
-            {availableSlots.length > 0 ? 'Выберите время' : 'Свободных окон нет'}
-          </Text>
-          <View style={styles.row}>
-            {availableSlots.map((time) => (
-              <Button key={time} label={time} selected={slot === time} onPress={() => setSlot(time)} />
-            ))}
-          </View>
-          {slot && availableSlots.some((time) => time === slot) && (
-            <>
-              <Text style={styles.body}>{clinic.name} · {demoDay}, {slot}</Text>
-              <Button label="Создать учебную запись" onPress={confirmBooking} />
-            </>
-          )}
-        </View>
-      ) : (
-        <>
-          <Text accessibilityRole="header" style={styles.heading}>{isDoctor ? 'Расписание' : 'Мои визиты'}</Text>
-          {clinicVisits.length === 0 && <Text style={styles.body}>В этой клинике пока нет учебных записей.</Text>}
-          {clinicVisits.map((visit) => (
-            <View key={visit.id} style={styles.card}>
-              <Text style={styles.heading}>{demoDay}, {visit.time}</Text>
-              <Text style={styles.body}>{clinic.service} · {clinic.doctor}</Text>
-              <Text style={styles.secondary}>Учебная запись {visit.id}</Text>
-              {isDoctor && <Text style={styles.body}>Карточка · {demoPatient}</Text>}
-              <Text style={styles.body}>{visit.protocol ? 'Учебный протокол: ' + visit.protocol : 'Протокол ещё не заполнен'}</Text>
-              {isDoctor && (editing === visit.id ? (
-                <>
-                  <TextInput
-                    accessibilityLabel="Текст учебного протокола"
-                    multiline
-                    placeholder="Введите учебную заметку"
-                    value={draft}
-                    onChangeText={setDraft}
-                    style={styles.input}
-                  />
-                  <Button label="Сохранить учебный протокол" disabled={!draft.trim()} onPress={() => confirmProtocol(visit.id)} />
-                  <Button label="Отменить правку" onPress={() => { setEditing(undefined); setDraft(''); }} />
-                </>
-              ) : (
-                <Button label="Открыть учебный протокол" onPress={() => {
-                  setEditing(visit.id);
-                  setDraft(visit.protocol ?? '');
-                }} />
-              ))}
-            </View>
-          ))}
-        </>
-      )}
-    </ScrollView>
-  );
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#edf5f3' },
-  content: { paddingTop: 72, paddingBottom: 48, paddingHorizontal: 22, gap: 12 },
-  brand: { color: '#143832', fontSize: 38, fontWeight: '800' },
-  heading: { color: '#143832', fontSize: 22, fontWeight: '700' },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  button: { backgroundColor: '#fff', borderColor: '#b9d1cb', borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48, justifyContent: 'center' },
-  selected: { backgroundColor: '#176052', borderColor: '#176052' },
-  disabled: { opacity: 0.5 },
-  label: { color: '#143832', fontSize: 16, fontWeight: '600' },
-  selectedLabel: { color: '#fff' },
-  card: { backgroundColor: '#fff', padding: 18, borderRadius: 18, gap: 8 },
-  input: { color: '#143832', backgroundColor: '#f2f7f6', borderRadius: 10, padding: 12, minHeight: 80, textAlignVertical: 'top' },
-  secondary: { color: '#3e544f', fontSize: 14 },
-  body: { color: '#143832', fontSize: 16 },
-});
