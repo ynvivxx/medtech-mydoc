@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { BackHandler, Text } from 'react-native';
 import { bookVisit, clinics, freeSlots, saveProtocol, visitsForClinic } from './demo';
 import type { Clinic, Visit } from './demo';
-import { Booking, ClinicPicker, Dashboard, VisitDetails, VisitList, Welcome } from './screens';
+import { Booking, ClinicPicker, DoctorHome, VisitDetails, VisitList, Welcome } from './screens';
 import type { Role } from './screens';
+import { PatientHome } from './patient-home';
 import { Page, ui } from './ui';
 
 type Route =
@@ -40,8 +41,13 @@ export default function App() {
         go({ screen: 'dashboard' });
       }} />;
     case 'dashboard':
-      return <Dashboard role={role} clinic={clinic} count={clinicVisits.length}
-        onBack={back} onClinic={chooseClinic} onBook={openBooking} onList={openVisits} />;
+      return role === 'patient' ? (
+        <PatientHome clinic={clinic} visits={clinicVisits} onBack={back} onClinic={chooseClinic}
+          onBook={openBooking} onList={openVisits} onOpen={(id) => go({ screen: 'visit', id })} />
+      ) : (
+        <DoctorHome clinic={clinic} count={clinicVisits.length}
+          onBack={back} onClinic={chooseClinic} onList={openVisits} />
+      );
     case 'clinics':
       return <ClinicPicker onBack={back} onSelect={(next) => {
         setClinic(next);

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { clinics, demoDay, demoPatient } from './demo';
 import type { Clinic, Visit } from './demo';
-import { Action, LinkCard, Page, colors, ui } from './ui';
+import { colors } from './theme';
+import { Action, LinkCard, Page, ui } from './ui';
 
 export type Role = 'patient' | 'doctor';
 
@@ -16,30 +17,20 @@ export function Welcome({ onRole }: { onRole: (role: Role) => void }) {
   );
 }
 
-export function Dashboard({ role, clinic, count, onBack, onClinic, onBook, onList }: {
-  role: Role;
+export function DoctorHome({ clinic, count, onBack, onClinic, onList }: {
   clinic: Clinic;
   count: number;
   onBack: () => void;
   onClinic: () => void;
-  onBook: () => void;
   onList: () => void;
 }) {
-  const patient = role === 'patient';
   return (
-    <Page title={patient ? 'Кабинет пациента' : 'Кабинет врача'} subtitle={clinic.name + ' · ' + clinic.branch} onBack={onBack}>
-      {patient ? (
-        <Action label="Записаться к врачу" variant="primary" onPress={onBook} />
-      ) : (
-        <Action label="Открыть расписание" variant="primary" onPress={onList} />
-      )}
-      {patient && <LinkCard title="Мои визиты" description={count ? 'Посмотреть записи и протоколы' : 'Здесь появятся ваши записи'} onPress={onList} />}
-      {!patient && (
-        <View style={ui.card}>
-          <Text style={ui.heading}>{demoDay}</Text>
-          <Text style={ui.muted}>{count ? 'В расписании есть записи' : 'В расписании пока нет записей'}</Text>
-        </View>
-      )}
+    <Page title="Кабинет врача" subtitle={clinic.name + ' · ' + clinic.branch} onBack={onBack}>
+      <Action label="Открыть расписание" variant="primary" onPress={onList} />
+      <View style={ui.card}>
+        <Text style={ui.heading}>{demoDay}</Text>
+        <Text style={ui.muted}>{count ? 'В расписании есть записи' : 'В расписании пока нет записей'}</Text>
+      </View>
       <Action label="Сменить клинику" variant="subtle" onPress={onClinic} />
     </Page>
   );
