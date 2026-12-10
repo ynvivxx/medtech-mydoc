@@ -4,7 +4,7 @@ import type { Clinic, Visit } from './demo';
 import { colors, radius, spacing, typography } from './theme';
 import { Action, LinkCard, Page, ui } from './ui';
 
-export function PatientHome({ clinic, visits, onBack, onClinic, onBook, onList, onOpen }: {
+export function PatientHome({ clinic, visits, onBack, onClinic, onBook, onList, onOpen, onCatalog }: {
   clinic: Clinic;
   visits: readonly Visit[];
   onBack: () => void;
@@ -12,6 +12,7 @@ export function PatientHome({ clinic, visits, onBack, onClinic, onBook, onList, 
   onBook: () => void;
   onList: () => void;
   onOpen: (id: string) => void;
+  onCatalog: () => void;
 }) {
   const next = visits.reduce<Visit | undefined>(
     (earliest, visit) => !earliest || visit.time < earliest.time ? visit : earliest,
@@ -21,7 +22,7 @@ export function PatientHome({ clinic, visits, onBack, onClinic, onBook, onList, 
   return (
     <Page title="Кабинет пациента" onBack={onBack}>
       <View style={styles.section}>
-        <Text style={ui.muted}>Выбранная клиника</Text>
+        <Text style={ui.muted}>Учебная клиника</Text>
         <LinkCard title={clinic.name} description={clinic.branch} onPress={onClinic} />
       </View>
 
@@ -37,14 +38,15 @@ export function PatientHome({ clinic, visits, onBack, onClinic, onBook, onList, 
         <View style={styles.empty}>
           <Text accessibilityRole="header" style={ui.heading}>Пока нет записей</Text>
           <Text style={ui.muted}>Выберите удобное время для приёма в этой клинике.</Text>
-          <Action label="Записаться к врачу" variant="primary" onPress={onBook} />
+          <Action label="Записаться на учебный приём" variant="primary" onPress={onBook} />
         </View>
       )}
 
       <View style={styles.section}>
         <LinkCard title="Мои визиты" description="Записи и протоколы выбранной клиники" onPress={onList} />
-        {next && <Action label="Записаться к врачу" variant="subtle" onPress={onBook} />}
+        {next && <Action label="Записаться на учебный приём" variant="subtle" onPress={onBook} />}
       </View>
+      <LinkCard title="Каталог услуг MyDoc" description="Реальные филиалы и услуги из MyDoc" onPress={onCatalog} />
     </Page>
   );
 }

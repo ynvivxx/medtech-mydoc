@@ -5,11 +5,14 @@ import type { Clinic, Visit } from './demo';
 import { Booking, ClinicPicker, DoctorHome, VisitDetails, VisitList, Welcome } from './screens';
 import type { Role } from './screens';
 import { PatientHome } from './patient-home';
+import { CatalogScreen, CatalogServices } from './catalog-screen';
+import type { CatalogBranch } from './catalog-screen';
 import { Page, ui } from './ui';
 
 type Route =
-  | { screen: 'welcome' | 'dashboard' | 'clinics' | 'booking' | 'visits' }
-  | { screen: 'visit'; id: string };
+  | { screen: 'welcome' | 'dashboard' | 'clinics' | 'booking' | 'visits' | 'catalog' }
+  | { screen: 'visit'; id: string }
+  | { screen: 'catalog-services'; branch: CatalogBranch };
 
 export default function App() {
   const [routes, setRoutes] = useState<Route[]>([{ screen: 'welcome' }]);
@@ -43,11 +46,15 @@ export default function App() {
     case 'dashboard':
       return role === 'patient' ? (
         <PatientHome clinic={clinic} visits={clinicVisits} onBack={back} onClinic={chooseClinic}
-          onBook={openBooking} onList={openVisits} onOpen={(id) => go({ screen: 'visit', id })} />
+          onBook={openBooking} onList={openVisits} onCatalog={() => go({ screen: 'catalog' })} onOpen={(id) => go({ screen: 'visit', id })} />
       ) : (
         <DoctorHome clinic={clinic} count={clinicVisits.length}
           onBack={back} onClinic={chooseClinic} onList={openVisits} />
       );
+    case 'catalog':
+      return <CatalogScreen onBack={back} onBranch={(branch) => go({ screen: 'catalog-services', branch })} />;
+    case 'catalog-services':
+      return <CatalogServices key={route.branch.id} branch={route.branch} onBack={back} />;
     case 'clinics':
       return <ClinicPicker onBack={back} onSelect={(next) => {
         setClinic(next);

@@ -30,9 +30,10 @@ export const ui = StyleSheet.create({
   input: { padding: spacing.md, borderRadius: radius.sm, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.surface, minHeight: 96, color: colors.ink, fontSize: typography.body.fontSize, textAlignVertical: 'top' },
 });
 
-export function Page({ title, subtitle, onBack, children }: {
+export function Page({ title, subtitle, badge = 'Учебный режим', onBack, children }: {
   title: string;
   subtitle?: string;
+  badge?: string;
   onBack?: () => void;
   children: ReactNode;
 }) {
@@ -40,7 +41,7 @@ export function Page({ title, subtitle, onBack, children }: {
     <ScrollView style={ui.screen} contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
       <View style={ui.top}>
         <Text style={ui.brand}>MyDoc</Text>
-        <Text style={ui.badge}>Учебный режим</Text>
+        <Text style={ui.badge}>{badge}</Text>
       </View>
       {onBack && <Action label="‹ Назад" variant="subtle" onPress={onBack} />}
       <View style={ui.intro}>
