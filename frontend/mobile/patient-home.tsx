@@ -4,7 +4,7 @@ import type { Clinic, Visit } from './demo';
 import { colors, radius, spacing, typography } from './theme';
 import { Action, LinkCard, Page, ui } from './ui';
 
-export function PatientHome({ clinic, visits, onBack, onClinic, onBook, onList, onOpen, onCatalog }: {
+export function PatientHome({ clinic, visits, onBack, onClinic, onBook, onList, onOpen }: {
   clinic: Clinic;
   visits: readonly Visit[];
   onBack: () => void;
@@ -12,7 +12,6 @@ export function PatientHome({ clinic, visits, onBack, onClinic, onBook, onList, 
   onBook: () => void;
   onList: () => void;
   onOpen: (id: string) => void;
-  onCatalog: () => void;
 }) {
   const next = visits.reduce<Visit | undefined>(
     (earliest, visit) => !earliest || visit.time < earliest.time ? visit : earliest,
@@ -46,7 +45,6 @@ export function PatientHome({ clinic, visits, onBack, onClinic, onBook, onList, 
         <LinkCard title="Мои визиты" description="Записи и протоколы выбранной клиники" onPress={onList} />
         {next && <Action label="Записаться на учебный приём" variant="subtle" onPress={onBook} />}
       </View>
-      <LinkCard title="Каталог услуг MyDoc" description="Реальные филиалы и услуги из MyDoc" onPress={onCatalog} />
     </Page>
   );
 }

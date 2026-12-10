@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
-import { createCatalog } from './catalog.mjs';
+import { createCatalog, isDate } from './catalog.mjs';
 
 export function createCatalogServer(catalog, { webOrigin } = {}) {
   return createServer(async (req, res) => {
@@ -14,18 +14,32 @@ export function createCatalogServer(catalog, { webOrigin } = {}) {
     };
 
     const path = req.url?.split('?', 1)[0];
-    const branch = /^\/api\/branches\/([1-9]\d*)\/services$/.exec(path ?? '');
-    if (path !== '/api/branches' && !branch) return json(404, { code: 'NOT_FOUND' });
+    const branch = /^\/api\/branches\/([1-9]\d*)\/(services|online-services)$/.exec(path ?? '');
+    const staff = /^\/api\/branches\/([1-9]\d*)\/online-services\/([1-9]\d*)\/staff(?:\/([1-9]\d*)\/windows)?$/.exec(path ?? '');
+    if (path !== '/api/branches' && !branch && !staff) return json(404, { code: 'NOT_FOUND' });
     if (req.method !== 'GET') {
       res.setHeader('Allow', 'GET');
       return json(405, { code: 'METHOD_NOT_ALLOWED' });
     }
 
     try {
+      if (staff) {
+        const ids = staff.slice(1).filter((part) => part !== undefined).map(Number);
+        if (!ids.every(Number.isSafeInteger)) return json(404, { code: 'SELECTION_NOT_FOUND' });
+        const date = new URLSearchParams(req.url?.split('?')[1]).get('date') ?? undefined;
+        if (date !== undefined && !isDate(date)) return json(400, { code: 'INVALID_DATE' });
+        const result = ids.length === 3
+          ? await catalog.windows(...ids, date)
+          : await catalog.onlineStaff(...ids);
+        if (result === null) return json(404, { code: 'SELECTION_NOT_FOUND' });
+        return json(200, ids.length === 3 ? { availability: result } : { staff: result });
+      }
       if (!branch) return json(200, { branches: await catalog.branches() });
       const branchId = Number(branch[1]);
       if (!Number.isSafeInteger(branchId)) return json(404, { code: 'BRANCH_NOT_FOUND' });
-      const services = await catalog.services(branchId);
+      const services = branch[2] === 'online-services'
+        ? await catalog.onlineServices(branchId)
+        : await catalog.services(branchId);
       if (services === null) return json(404, { code: 'BRANCH_NOT_FOUND' });
       return json(200, { services });
     } catch {

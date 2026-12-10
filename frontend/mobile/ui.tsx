@@ -17,6 +17,7 @@ export const ui = StyleSheet.create({
   heading: typography.heading,
   body: typography.body,
   muted: typography.muted,
+  caption: typography.caption,
   card: { padding: spacing.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radius.lg, borderCurve: 'continuous', backgroundColor: colors.surface, gap: spacing.sm },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   button: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.base, borderRadius: radius.md, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.surface },
@@ -30,24 +31,33 @@ export const ui = StyleSheet.create({
   input: { padding: spacing.md, borderRadius: radius.sm, borderCurve: 'continuous', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.surface, minHeight: 96, color: colors.ink, fontSize: typography.body.fontSize, textAlignVertical: 'top' },
 });
 
-export function Page({ title, subtitle, badge = 'Учебный режим', onBack, children }: {
+type PageHeaderProps = {
   title: string;
   subtitle?: string;
   badge?: string;
   onBack?: () => void;
-  children: ReactNode;
-}) {
+};
+
+export function PageHeader({ title, subtitle, badge, onBack }: PageHeaderProps) {
   return (
-    <ScrollView style={ui.screen} contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+    <>
       <View style={ui.top}>
         <Text style={ui.brand}>MyDoc</Text>
-        <Text style={ui.badge}>{badge}</Text>
+        {!!badge && <Text style={ui.badge}>{badge}</Text>}
       </View>
       {onBack && <Action label="‹ Назад" variant="subtle" onPress={onBack} />}
       <View style={ui.intro}>
         <Text accessibilityRole="header" style={ui.title}>{title}</Text>
         {subtitle && <Text style={ui.muted}>{subtitle}</Text>}
       </View>
+    </>
+  );
+}
+
+export function Page({ children, badge = 'Учебный режим', ...header }: PageHeaderProps & { children: ReactNode }) {
+  return (
+    <ScrollView style={ui.screen} contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+      <PageHeader {...header} badge={badge} />
       {children}
     </ScrollView>
   );
