@@ -1,15 +1,40 @@
 export const clinics = [
-  { id: 'north', name: 'Клиника «Север»', branch: 'Центральный филиал', service: 'Консультация терапевта', doctor: 'Учебный врач А', slots: ['09:30', '11:00'], durationMinutes: 30 },
-  { id: 'city', name: 'Клиника «Город»', branch: 'Восточный филиал', service: 'УЗИ', doctor: 'Учебный врач Б', slots: ['14:00', '15:30'], durationMinutes: 20 },
+  {
+    id: 'north',
+    name: 'Клиника «Север»',
+    branch: 'Центральный филиал',
+    service: 'Первичный приём терапевта',
+    doctor: 'Ахметов Серик Болатович',
+    slots: ['09:00', '09:30', '10:30', '11:00', '14:00', '15:30', '16:00', '17:30', '18:00'],
+    durationMinutes: 30,
+  },
+  {
+    id: 'city',
+    name: 'Клиника «Юг»',
+    branch: 'Диагностик Плюс',
+    service: 'УЗИ органов брюшной полости',
+    doctor: 'Нургалиева Дана Ерлановна',
+    slots: ['09:30', '10:30', '11:00', '14:00', '15:30', '16:30', '17:30'],
+    durationMinutes: 20,
+  },
 ] as const;
 
 export const legacyDemoDay = '2026-12-10';
 const clinicOffsetMs = 5 * 60 * 60_000;
 const dayMs = 24 * 60 * 60_000;
 const demoDayFormat = new Intl.DateTimeFormat('ru-RU', {
-  day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
 });
-export const demoPatient = 'Учебный пациент';
+const shortDayFormat = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+});
+
+export const demoPatient = 'Сериков Азамат Нурланович';
 export const protocolFieldLimit = 1500;
 export const demoProtocolFields = [
   { key: 'complaints', label: 'Жалобы' },
@@ -25,6 +50,9 @@ export type Visit = {
   clinicId: Clinic['id'];
   day: string;
   time: string;
+  patientName?: string;
+  serviceId?: string;
+  doctorId?: string;
   protocol?: string;
   protocolFields?: DemoProtocol;
   revision?: number;
@@ -38,6 +66,10 @@ export function isDemoDay(day: unknown): day is string {
 
 export function formatDemoDay(day: string) {
   return demoDayFormat.format(new Date(day + 'T12:00:00Z'));
+}
+
+export function formatShortDemoDay(day: string) {
+  return shortDayFormat.format(new Date(day + 'T12:00:00Z')).replace('.', '');
 }
 
 export function upcomingDemoDays(now = Date.now()) {
@@ -92,9 +124,51 @@ export function freeSlots(visits: readonly Visit[], clinic: Clinic, day: string)
   return clinic.slots.filter((time) => occupied.every((visit) => visit.time !== time));
 }
 
-export function bookVisit(visits: readonly Visit[], clinic: Clinic, day: string, time: string) {
+export function bookVisit(
+  visits: readonly Visit[],
+  clinic: Clinic,
+  day: string,
+  time: string,
+  meta?: { serviceId?: string; doctorId?: string },
+) {
   if (!freeSlots(visits, clinic, day).some((slot) => slot === time)) return visits;
-  return [...visits, { id: demoVisitId(clinic.id, day, time), clinicId: clinic.id, day, time }];
+  return [
+    ...visits,
+    {
+      id: demoVisitId(clinic.id, day, time),
+      clinicId: clinic.id,
+      day,
+      time,
+      ...(meta?.serviceId ? { serviceId: meta.serviceId } : {}),
+      ...(meta?.doctorId ? { doctorId: meta.doctorId } : {}),
+    },
+  ];
+}
+
+export function cancelVisit(visits: readonly Visit[], clinic: Clinic, visitId: string) {
+  return visits.filter((visit) => !(visit.id === visitId && visit.clinicId === clinic.id));
+}
+
+export function rescheduleVisit(
+  visits: readonly Visit[],
+  clinic: Clinic,
+  visitId: string,
+  newDay: string,
+  newTime: string,
+) {
+  const target = visits.find((visit) => visit.id === visitId && visit.clinicId === clinic.id);
+  if (!target) return visits;
+  const withoutTarget = visits.filter((visit) => !(visit.id === visitId && visit.clinicId === clinic.id));
+  if (!freeSlots(withoutTarget, clinic, newDay).some((slot) => slot === newTime)) return visits;
+  return [
+    ...withoutTarget,
+    {
+      ...target,
+      id: demoVisitId(clinic.id, newDay, newTime),
+      day: newDay,
+      time: newTime,
+    },
+  ];
 }
 
 export function saveProtocol(

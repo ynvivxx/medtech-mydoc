@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text, TextInput } from 'react-native';
 import { clinics, isDemoDay } from './demo';
 import type { Clinic, DemoProtocol, Visit } from './demo';
-import type { Role } from './screens';
+import type { Role } from './role-tabs';
 import { Action, Page, ui } from './ui';
 
 const server = process.env.EXPO_PUBLIC_CATALOG_URL?.replace(/\/+$/, '');

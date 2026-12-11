@@ -1,35 +1,54 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
-import { bookVisit, clinics, demoVisitId, freeSlots, saveProtocol, upcomingDemoDays, visitsForClinic } from './demo';
+import { AppState, Text } from 'react-native';
+import {
+  bookVisit,
+  cancelVisit,
+  clinics,
+  demoVisitId,
+  rescheduleVisit,
+  saveProtocol,
+  visitsForClinic,
+} from './demo';
 import type { Clinic, Visit } from './demo';
 import { loadDemoVisits, persistDemoVisits } from './demo-storage';
-import { Booking, ClinicPicker, DemoClinicOptions, DemoDocuments, DemoRoles, DoctorHome, VisitDetails, VisitList } from './screens';
-import type { DemoBookingStep, Role } from './screens';
-import { PatientHome } from './patient-home';
 import { CatalogScreen, CatalogServices, CatalogStaff, CatalogWindows } from './catalog-screen';
 import type { CatalogBranch } from './catalog-screen';
-import { Action, LinkCard, Page, Symbol, ui } from './ui';
-import { colors, spacing } from './theme';
+import { Page, ui } from './ui';
 import { useAppNavigation } from './app-navigation';
 import { DemoProtocolConflict, fetchSharedDemo, SharedDemoAccess } from './shared-demo';
 import type { DemoSnapshot } from './shared-demo';
 import { RoleTabs } from './role-tabs';
-import type { RoleTab } from './role-tabs';
+import type { Role, RoleTab } from './role-tabs';
+import { ClinicSwitcherSheet, LiquidLightField } from './src/components/ui';
+import type { ClinicId, LabResult, QuickLoginPreset, ServiceCategoryId } from './src/data/clinicalData';
+import { AuthScreen } from './src/screens/AuthScreen';
+import { PatientHomeScreen } from './src/screens/PatientHomeScreen';
+import { BookingScreen } from './src/screens/BookingScreen';
+import { MedicalRecordScreen, type MedicalRecordTab } from './src/screens/MedicalRecordScreen';
+import { ProfileScreen } from './src/screens/ProfileScreen';
+import { DoctorScheduleScreen } from './src/screens/DoctorScheduleScreen';
+import { DoctorPatientsScreen } from './src/screens/DoctorPatientsScreen';
+import { VisitDetailsScreen } from './src/screens/VisitDetailsScreen';
 
 type Route =
-  | { screen: 'welcome' | 'demo' | 'shared' | 'clinics' | 'booking-clinic' | 'visits' | 'documents' | 'profile' | 'clinic-options' | 'catalog' | 'catalog-online' }
+  | { screen: 'auth' | 'shared' | 'patients' | 'profile' | 'catalog' | 'catalog-online' }
   | { screen: 'dashboard'; role: Role; sharedCode?: string }
+  | { screen: 'documents'; initialTab?: MedicalRecordTab; selectedLab?: LabResult }
   | { screen: 'visit'; id: string }
-  | { screen: 'booking'; clinic: Clinic; step: DemoBookingStep; day?: string; time?: string }
+  | { screen: 'booking'; categoryId?: ServiceCategoryId; doctorId?: string; rescheduleVisit?: Visit }
   | { screen: 'catalog-services'; branch: CatalogBranch; online?: boolean }
   | { screen: 'catalog-staff'; branch: CatalogBranch; service: CatalogBranch }
   | { screen: 'catalog-windows'; branch: CatalogBranch; service: CatalogBranch; staff: CatalogBranch }
   | { screen: 'catalog-review'; branch: CatalogBranch; service: CatalogBranch; staff: CatalogBranch; day: string; time: string };
 
 export default function App({ bookingSession }: { bookingSession?: string }) {
-  const { routes, go, replace, back, finishFlow, setDraftDirty } = useAppNavigation<Route>({ screen: 'welcome' });
+  const { routes, go, replace, reset, back, finishFlow, setDraftDirty } = useAppNavigation<Route>({ screen: 'auth' });
   const [selectedClinic, setClinic] = useState<Clinic>(clinics[0]);
+  const [doctorId, setDoctorId] = useState<string>('ahmetov');
+  const [allowedClinics, setAllowedClinics] = useState<readonly ClinicId[]>(['north', 'city']);
+  const [clinicSheetOpen, setClinicSheetOpen] = useState(false);
+
   const [localVisits, setLocalVisits] = useState<readonly Visit[]>([]);
   const [shared, setShared] = useState<(DemoSnapshot & { code: string })>();
   const [storage, setStorage] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -49,18 +68,26 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
     }
   }
 
-  useEffect(() => { void reloadDemo(); }, []);
+  useEffect(() => {
+    void reloadDemo();
+  }, []);
+
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     function tick() {
       clearTimeout(timer);
       const now = Date.now();
       setDemoClock(now);
-      timer = setTimeout(tick, 60_000 - now % 60_000 + 1);
+      timer = setTimeout(tick, 60_000 - (now % 60_000) + 1);
     }
     tick();
-    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') tick(); });
-    return () => { clearTimeout(timer); subscription.remove(); };
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') tick();
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
   }, []);
 
   async function storeVisits(next: readonly Visit[]) {
@@ -83,26 +110,18 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
 
   const route = routes[routes.length - 1];
   const dashboard = routes.find((item) => item.screen === 'dashboard');
-  const role = dashboard?.role ?? 'patient';
+  const role: Role = dashboard?.role ?? 'patient';
   const sharedCode = dashboard?.sharedCode;
   const activeShared = sharedCode && shared?.code === sharedCode ? shared : undefined;
-  const availableClinics = activeShared ? clinics.filter(({ id }) => activeShared.clinicIds.includes(id)) : clinics;
-  const clinic = availableClinics.find(({ id }) => id === selectedClinic.id) ?? availableClinics[0];
+
+  const effectiveAllowedClinics: readonly ClinicId[] = activeShared
+    ? activeShared.clinicIds
+    : allowedClinics;
+  const availableClinics = clinics.filter(({ id }) => effectiveAllowedClinics.includes(id));
+  const clinic =
+    availableClinics.find(({ id }) => id === selectedClinic.id) ?? availableClinics[0] ?? clinics[0];
   const visits = activeShared?.visits ?? localVisits;
   const clinicVisits = visitsForClinic(visits, clinic);
-  const chooseClinic = () => go({ screen: 'clinics' });
-  const openBooking = () => go({ screen: 'booking-clinic' });
-  const openShared = () => go({ screen: 'shared' });
-  const sync = sharedCode ? { saving, refreshError, onRefresh: () => void syncShared() } : undefined;
-
-  function withTabs(selected: RoleTab, content: ReactNode) {
-    return <RoleTabs role={role} selected={selected} onTab={(tab) => {
-      if (tab === selected) return;
-      if (tab === 'dashboard') back();
-      else if (selected === 'dashboard') go({ screen: tab });
-      else replace({ screen: tab });
-    }}>{content}</RoleTabs>;
-  }
 
   async function syncShared(update?: Parameters<typeof fetchSharedDemo>[1]) {
     if (!sharedCode || writing.current) return false;
@@ -112,158 +131,323 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
     setRefreshError(false);
     try {
       const snapshot = await fetchSharedDemo(sharedCode, update);
-      setShared((current) => current?.code === sharedCode ? { code: sharedCode, ...snapshot } : current);
+      setShared((current) => (current?.code === sharedCode ? { code: sharedCode, ...snapshot } : current));
       return true;
     } catch (error) {
       if (update) setSaveError(true);
       else setRefreshError(true);
-      return error instanceof DemoProtocolConflict ? 'conflict' as const : false;
+      return error instanceof DemoProtocolConflict ? ('conflict' as const) : false;
     } finally {
       setSaving(false);
       writing.current = false;
     }
   }
 
-  if (sharedCode && !activeShared) {
-    return <Page title="Учебная сессия закрыта" onBack={back}>
-      <Text style={ui.body}>Вернитесь к выбору кабинета и введите код заново.</Text>
-    </Page>;
+  function handleQuickLogin(preset: QuickLoginPreset) {
+    setAllowedClinics(preset.allowedClinics);
+    if (preset.doctorId) setDoctorId(preset.doctorId);
+    const firstAllowed = clinics.find((c) => preset.allowedClinics.includes(c.id)) ?? clinics[0];
+    setClinic(firstAllowed);
+    setSaveError(false);
+    setRefreshError(false);
+    go({ screen: 'dashboard', role: preset.role });
   }
 
+  function handleLogout() {
+    setShared(undefined);
+    setSaveError(false);
+    setRefreshError(false);
+    reset({ screen: 'auth' });
+  }
+
+  function withTabs(selected: RoleTab, content: ReactNode) {
+    return (
+      <>
+        <RoleTabs
+          role={role}
+          selected={selected}
+          onTab={(tab) => {
+            if (tab === selected) return;
+            if (tab === 'dashboard') {
+              back();
+            } else if (selected === 'dashboard') {
+              go({ screen: tab } as Route);
+            } else {
+              replace({ screen: tab } as Route);
+            }
+          }}
+        >
+          {content}
+        </RoleTabs>
+        <ClinicSwitcherSheet
+          visible={clinicSheetOpen}
+          clinics={clinics}
+          selectedClinicId={clinic.id}
+          allowedClinicIds={effectiveAllowedClinics}
+          onSelect={(next) => setClinic(next)}
+          onClose={() => setClinicSheetOpen(false)}
+        />
+      </>
+    );
+  }
+
+  if (sharedCode && !activeShared) {
+    return (
+      <Page title="Сессия завершена" onBack={back}>
+        <Text style={ui.body}>Вернитесь на экран входа и введите код доступа повторно.</Text>
+      </Page>
+    );
+  }
+
+  function renderScreen(): ReactNode {
   switch (route.screen) {
-    case 'welcome':
+    case 'auth':
       return (
-        <Page title="Клиники и приём" badge="">
-          <View style={[ui.card, styles.catalog]}>
-            <Symbol name="calendar-outline" />
-            <Text style={ui.body}>Посмотрите свободные окна в филиалах MyDoc. Для просмотра вход не нужен.</Text>
-            <Action label="Найти время приёма" variant="primary" icon="arrow-forward"
-              onPress={() => go({ screen: 'catalog-online' })} />
-          </View>
-          <Action label="Открыть каталог услуг" icon="medical-outline" onPress={() => go({ screen: 'catalog' })} />
-          <LinkCard title="Учебные кабинеты" description="Запись пациента и расписание врача на вымышленных данных"
-            icon="people-outline" onPress={() => go({ screen: 'demo' })} />
-        </Page>
+        <AuthScreen
+          storageReady={storage === 'ready'}
+          storageError={storage === 'error'}
+          onRetryStorage={() => void reloadDemo()}
+          onQuickLogin={handleQuickLogin}
+          onOpenCatalog={() => go({ screen: 'catalog' })}
+          onOpenOnlineAvailability={() => go({ screen: 'catalog-online' })}
+          onOpenShared={() => go({ screen: 'shared' })}
+        />
       );
-    case 'demo':
-      if (storage !== 'ready') {
-        return <Page title="Учебные кабинеты" onBack={back}>
-          <Text accessibilityLiveRegion="polite" style={ui.body}>{storage === 'loading'
-            ? 'Загружаем учебные записи…' : 'Не удалось открыть учебные записи на этом устройстве.'}</Text>
-          {storage === 'error' && <Action label="Повторить загрузку" onPress={() => void reloadDemo()} />}
-          <Action label="Совместная проверка" variant="subtle" onPress={openShared} />
-        </Page>;
-      }
-      return <DemoRoles onBack={back} onRole={(next) => go({ screen: 'dashboard', role: next })} onShared={openShared} />;
+
     case 'shared':
-      return <SharedDemoAccess onBack={back} onOpen={(code, snapshot) => {
-        setShared({ code, ...snapshot });
-        setClinic(clinics[0]);
-        setRefreshError(false);
-        go({ screen: 'dashboard', role: snapshot.role, sharedCode: code });
-      }} />;
-    case 'dashboard': {
-      return withTabs('dashboard', role === 'patient' ? (
-        <PatientHome clinic={clinic} visits={clinicVisits} onBack={back} onClinic={chooseClinic}
-          sync={sync}
-          onBook={openBooking}
-          onOpen={(id) => go({ screen: 'visit', id })} />
-      ) : (
-        <DoctorHome clinic={clinic} visits={clinicVisits} onBack={back} onClinic={chooseClinic}
-          sync={sync}
-          onOpen={(id) => go({ screen: 'visit', id })} />
-      ));
-    }
-    case 'catalog':
-    case 'catalog-online':
-      return <CatalogScreen onBack={back} forAvailability={route.screen === 'catalog-online'}
-        onBranch={(branch) => go({ screen: 'catalog-services', branch, online: route.screen === 'catalog-online' })} />;
-    case 'catalog-services':
-      return <CatalogServices key={route.branch.id + ':' + !!route.online}
-        branch={route.branch} online={route.online} onBack={back}
-        onOnline={() => go({ screen: 'catalog-services', branch: route.branch, online: true })}
-        onService={(service) => go({ screen: 'catalog-staff', branch: route.branch, service })} />;
-    case 'catalog-staff':
-      return <CatalogStaff branch={route.branch} service={route.service} onBack={back}
-        onStaff={(staff) => go({ screen: 'catalog-windows', branch: route.branch, service: route.service, staff })} />;
-    case 'catalog-windows':
-    case 'catalog-review':
-      return <CatalogWindows branch={route.branch} service={route.service} staff={route.staff}
-        bookingSession={bookingSession}
-        review={route.screen === 'catalog-review' ? route : undefined} onBack={back}
-        onReview={(day, time) => go({ ...route, screen: 'catalog-review', day, time })} />;
-    case 'clinics':
-      return <ClinicPicker availableClinics={availableClinics} onBack={back} onSelect={(next) => {
-        setClinic(next);
-        back();
-      }} />;
-    case 'booking-clinic':
-      return <ClinicPicker booking availableClinics={availableClinics} onBack={back} onSelect={(next) => {
-        go({ screen: 'booking', clinic: next, step: 'service' });
-      }} />;
+      return (
+        <SharedDemoAccess
+          onBack={back}
+          onOpen={(code, snapshot) => {
+            setShared({ code, ...snapshot });
+            setAllowedClinics(snapshot.clinicIds);
+            setDoctorId(snapshot.clinicIds.length === 1 && snapshot.clinicIds[0] === 'north' ? 'karimova' : 'ahmetov');
+            setClinic(clinics.find((c) => snapshot.clinicIds.includes(c.id)) ?? clinics[0]);
+            setRefreshError(false);
+            go({ screen: 'dashboard', role: snapshot.role, sharedCode: code });
+          }}
+        />
+      );
+
+    case 'dashboard':
+      return withTabs(
+        'dashboard',
+        role === 'patient' ? (
+          <PatientHomeScreen
+            clinic={clinic}
+            visits={clinicVisits}
+            onOpenClinicSwitcher={() => setClinicSheetOpen(true)}
+            onStartBooking={(opts) =>
+              go({ screen: 'booking', categoryId: opts?.categoryId, doctorId: opts?.doctorId })
+            }
+            onRescheduleVisit={(visit) => go({ screen: 'booking', rescheduleVisit: visit })}
+            onCancelVisit={(visit) => {
+              if (sharedCode) return;
+              void storeVisits(cancelVisit(visits, clinic, visit.id));
+            }}
+            onOpenVisit={(id) => go({ screen: 'visit', id })}
+            onOpenRecords={(tab) => go({ screen: 'documents', initialTab: tab })}
+            onOpenLabResult={(lab) => go({ screen: 'documents', initialTab: 'labs', selectedLab: lab })}
+            onRefreshSync={sharedCode ? () => void syncShared() : undefined}
+            syncing={saving}
+            syncError={refreshError}
+          />
+        ) : (
+          <DoctorScheduleScreen
+            clinic={clinic}
+            doctorId={doctorId}
+            visits={clinicVisits}
+            onOpenClinicSwitcher={() => setClinicSheetOpen(true)}
+            onOpenVisit={(id) => go({ screen: 'visit', id })}
+            onRefreshSync={sharedCode ? () => void syncShared() : undefined}
+            syncing={saving}
+            syncError={refreshError}
+          />
+        ),
+      );
+
     case 'booking': {
-      const bookingClinic = route.clinic;
-      const day = route.day;
-      const slots = day ? freeSlots(visits, bookingClinic, day) : [];
-      const next = { service: 'doctor', doctor: 'date' } as const;
-      return <Booking step={route.step} day={day} days={upcomingDemoDays()} time={route.time} clinic={bookingClinic} slots={slots}
-        saving={saving} saveError={saveError} onBack={back}
-        onNext={() => {
-          if (route.step === 'service' || route.step === 'doctor') {
-            go({ screen: 'booking', clinic: bookingClinic, step: next[route.step] });
-          }
-        }}
-        onDay={(selectedDay) => go({ ...route, step: 'time', day: selectedDay })}
-        onTime={(time) => {
-          setSaveError(false);
-          go({ ...route, step: 'review', time });
-        }}
-        onBook={async (time) => {
-          if (role !== 'patient' || !dashboard || !day) return;
-          const nextVisits = bookVisit(visits, bookingClinic, day, time);
-          if (nextVisits === visits) return;
-          const saved = sharedCode ? await syncShared({ clinicId: bookingClinic.id, day, time })
-            : await storeVisits(nextVisits);
-          if (saved !== true) return;
-          if (finishFlow(route, routes.indexOf(dashboard), { screen: 'visit', id: demoVisitId(bookingClinic.id, day, time) })) {
-            setClinic(bookingClinic);
-          }
-        }} />;
+      return (
+        <>
+          <BookingScreen
+            clinic={clinic}
+            visits={visits}
+            initialCategoryId={route.categoryId}
+            initialDoctorId={route.doctorId}
+            rescheduleVisit={route.rescheduleVisit}
+            saving={saving}
+            saveError={saveError}
+            onOpenClinicSwitcher={() => setClinicSheetOpen(true)}
+            onBack={back}
+            onConfirmBook={async ({ clinic: bookingClinic, day, time, serviceId, doctorId: docId }) => {
+              if (role !== 'patient' || !dashboard) return;
+              const nextVisits = bookVisit(visits, bookingClinic, day, time, {
+                serviceId,
+                doctorId: docId,
+              });
+              if (nextVisits === visits) return;
+              const saved = sharedCode
+                ? await syncShared({ clinicId: bookingClinic.id, day, time })
+                : await storeVisits(nextVisits);
+              if (saved !== true) return;
+              const visitId = demoVisitId(bookingClinic.id, day, time);
+              if (finishFlow(route, routes.indexOf(dashboard), { screen: 'visit', id: visitId })) {
+                setClinic(bookingClinic);
+              }
+            }}
+            onConfirmReschedule={async ({ clinic: bookingClinic, visitId, day, time }) => {
+              if (role !== 'patient' || !dashboard) return;
+              const nextVisits = rescheduleVisit(visits, bookingClinic, visitId, day, time);
+              if (nextVisits === visits) return;
+              const saved = sharedCode
+                ? await syncShared({ clinicId: bookingClinic.id, day, time })
+                : await storeVisits(nextVisits);
+              if (saved !== true) return;
+              const newId = demoVisitId(bookingClinic.id, day, time);
+              finishFlow(route, routes.indexOf(dashboard), { screen: 'visit', id: newId });
+            }}
+          />
+          <ClinicSwitcherSheet
+            visible={clinicSheetOpen}
+            clinics={clinics}
+            selectedClinicId={clinic.id}
+            allowedClinicIds={effectiveAllowedClinics}
+            onSelect={(next) => setClinic(next)}
+            onClose={() => setClinicSheetOpen(false)}
+          />
+        </>
+      );
     }
-    case 'visits':
-      return withTabs('visits', <VisitList clinic={clinic} visits={clinicVisits} onBack={back} sync={sync}
-        onOpen={(id) => go({ screen: 'visit', id })} onBook={openBooking} onClinic={chooseClinic} />);
+
     case 'documents':
-      return withTabs('documents', <DemoDocuments clinic={clinic} visits={clinicVisits} onBack={back} role={role} sync={sync}
-        onOpen={(id) => go({ screen: 'visit', id })} />);
+      return withTabs(
+        'documents',
+        <MedicalRecordScreen
+          clinic={clinic}
+          visits={clinicVisits}
+          initialTab={route.initialTab}
+          selectedLab={route.selectedLab}
+          onClearSelectedLab={() => replace({ screen: 'documents', initialTab: route.initialTab })}
+          onOpenClinicSwitcher={() => setClinicSheetOpen(true)}
+          onOpenVisit={(id) => go({ screen: 'visit', id })}
+          onStartBooking={() => go({ screen: 'booking' })}
+        />,
+      );
+
+    case 'patients':
+      return withTabs(
+        'patients',
+        <DoctorPatientsScreen
+          clinic={clinic}
+          visits={clinicVisits}
+          onOpenClinicSwitcher={() => setClinicSheetOpen(true)}
+          onOpenVisit={(id) => go({ screen: 'visit', id })}
+        />,
+      );
+
     case 'profile':
-      return withTabs('profile', <Page title="Профиль" subtitle={role === 'doctor' ? clinic.doctor : 'Учебный пациент'} onBack={back}>
-        <LinkCard title={clinic.name} description={clinic.branch} icon="business-outline" onPress={chooseClinic} />
-        <Text style={ui.body}>{sharedCode ? 'Записи хранятся на учебном сервере.' : 'Записи хранятся на этом устройстве.'}</Text>
-        <LinkCard title="Платежи и уведомления" description="Доступность в учебном кабинете"
-          icon="wallet-outline" onPress={() => go({ screen: 'clinic-options' })} />
-      </Page>);
-    case 'clinic-options':
-      return <DemoClinicOptions clinic={clinic} onBack={back} />;
+      return withTabs(
+        'profile',
+        <ProfileScreen
+          role={role}
+          clinic={clinic}
+          doctorId={doctorId}
+          allowedClinicIds={effectiveAllowedClinics}
+          sharedMode={!!sharedCode}
+          onOpenClinicSwitcher={() => setClinicSheetOpen(true)}
+          onOpenShared={() => go({ screen: 'shared' })}
+          onLogout={handleLogout}
+        />,
+      );
+
     case 'visit': {
       const visit = clinicVisits.find((item) => item.id === route.id);
       if (!visit) {
-        return <Page title="Визит недоступен" onBack={back}><Text style={ui.body}>Откройте другой визит из списка записей.</Text></Page>;
+        return (
+          <Page title="Приём не найден" onBack={back}>
+            <Text style={ui.body}>Выберите другой визит из расписания или медкарты.</Text>
+          </Page>
+        );
       }
-      return <VisitDetails key={visit.id} role={role} clinic={clinic} visit={visit} history={clinicVisits.filter((item) => item.id !== visit.id)} onBack={back}
-        saving={saving} onDraftDirty={setDraftDirty}
-        onReload={sharedCode ? async () => await syncShared() === true : undefined}
-        onHistory={(id) => go({ screen: 'visit', id })}
-        onSave={(draft, revision) => {
-          if (role !== 'doctor') return Promise.resolve(false);
-          return sharedCode
-            ? syncShared({ clinicId: clinic.id, day: visit.day, time: visit.time, protocolFields: draft, revision })
-            : storeVisits(saveProtocol(visits, clinic, visit.id, draft));
-        }} />;
+      return (
+        <VisitDetailsScreen
+          key={visit.id}
+          role={role}
+          clinic={clinic}
+          visit={visit}
+          history={clinicVisits.filter((item) => item.id !== visit.id)}
+          saving={saving}
+          onBack={back}
+          onDraftDirty={setDraftDirty}
+          onReload={sharedCode ? async () => (await syncShared()) === true : undefined}
+          onHistory={(id) => go({ screen: 'visit', id })}
+          onSave={(draft, revision) => {
+            if (role !== 'doctor') return Promise.resolve(false);
+            return sharedCode
+              ? syncShared({
+                  clinicId: clinic.id,
+                  day: visit.day,
+                  time: visit.time,
+                  protocolFields: draft,
+                  revision,
+                })
+              : storeVisits(saveProtocol(visits, clinic, visit.id, draft));
+          }}
+        />
+      );
     }
-  }
-}
 
-const styles = StyleSheet.create({
-  catalog: { gap: spacing.md, padding: spacing.lg, backgroundColor: colors.tint, borderColor: colors.tint },
-});
+    case 'catalog':
+    case 'catalog-online':
+      return (
+        <CatalogScreen
+          onBack={back}
+          forAvailability={route.screen === 'catalog-online'}
+          onBranch={(branch) =>
+            go({ screen: 'catalog-services', branch, online: route.screen === 'catalog-online' })
+          }
+        />
+      );
+
+    case 'catalog-services':
+      return (
+        <CatalogServices
+          key={route.branch.id + ':' + !!route.online}
+          branch={route.branch}
+          online={route.online}
+          onBack={back}
+          onOnline={() => go({ screen: 'catalog-services', branch: route.branch, online: true })}
+          onService={(service) => go({ screen: 'catalog-staff', branch: route.branch, service })}
+        />
+      );
+
+    case 'catalog-staff':
+      return (
+        <CatalogStaff
+          branch={route.branch}
+          service={route.service}
+          onBack={back}
+          onStaff={(staff) =>
+            go({ screen: 'catalog-windows', branch: route.branch, service: route.service, staff })
+          }
+        />
+      );
+
+    case 'catalog-windows':
+    case 'catalog-review':
+      return (
+        <CatalogWindows
+          branch={route.branch}
+          service={route.service}
+          staff={route.staff}
+          bookingSession={bookingSession}
+          review={route.screen === 'catalog-review' ? route : undefined}
+          onBack={back}
+          onReview={(day, time) => go({ ...route, screen: 'catalog-review', day, time })}
+        />
+      );
+  }
+  }
+
+  return <LiquidLightField>{renderScreen()}</LiquidLightField>;
+}

@@ -8,7 +8,8 @@
     "userInterfaceStyle": "light",
     "plugins": [
       "expo-system-ui",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-font"
     ],
     "ios": {
       "bundleIdentifier": "kz.medtech.mydoc",

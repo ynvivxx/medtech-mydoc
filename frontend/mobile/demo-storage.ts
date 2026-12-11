@@ -15,13 +15,32 @@ export async function loadDemoVisits(): Promise<Visit[]> {
     const clinic = clinics.find((entry) => entry.id === item?.clinicId);
     const day = item?.day === undefined ? legacyDemoDay : item.day;
     const protocolFields = item?.protocolFields === undefined ? undefined : parseDemoProtocol(item.protocolFields);
-    if (!clinic || !isDemoDay(day) || protocolFields === null || !clinic.slots.some((slot) => slot === item.time) ||
-        item.id !== demoVisitId(clinic.id, day, item.time) || ids.has(item.id) ||
-        (item.protocol !== undefined && typeof item.protocol !== 'string')) {
+    if (
+      !clinic ||
+      !isDemoDay(day) ||
+      protocolFields === null ||
+      !clinic.slots.some((slot) => slot === item.time) ||
+      item.id !== demoVisitId(clinic.id, day, item.time) ||
+      ids.has(item.id) ||
+      (item.protocol !== undefined && typeof item.protocol !== 'string') ||
+      (item.patientName !== undefined && typeof item.patientName !== 'string') ||
+      (item.serviceId !== undefined && typeof item.serviceId !== 'string') ||
+      (item.doctorId !== undefined && typeof item.doctorId !== 'string')
+    ) {
       throw new Error('Invalid demo visit');
     }
     ids.add(item.id);
-    visits.push({ id: item.id, clinicId: clinic.id, day, time: item.time, protocol: item.protocol, protocolFields });
+    visits.push({
+      id: item.id,
+      clinicId: clinic.id,
+      day,
+      time: item.time,
+      patientName: item.patientName,
+      serviceId: item.serviceId,
+      doctorId: item.doctorId,
+      protocol: item.protocol,
+      protocolFields,
+    });
   }
   return visits;
 }

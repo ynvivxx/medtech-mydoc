@@ -130,5 +130,15 @@ export function useAppNavigation<T>(initialRoute: T) {
     };
   }, []);
 
-  return { routes, go, replace, back, finishFlow, setDraftDirty };
+  function reset(route: T) {
+    const next = [route];
+    if (web.current) {
+      web.current.frames = [next];
+      window.history.replaceState({ ...window.history.state, myDocSession: web.current.session, depth: 0 }, '');
+    }
+    setDraftDirty(false);
+    update(next);
+  }
+
+  return { routes, go, replace, reset, back, finishFlow, setDraftDirty };
 }
