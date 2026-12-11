@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { fetch } from 'expo/fetch';
 import { colors, radius, spacing } from './theme';
 import { Action, Page, PageHeader, ui } from './ui';
+import { BookingConfirmation } from './booking-confirmation';
 
 export type CatalogBranch = { id: number; name: string };
 type Item = CatalogBranch & { branchId?: unknown };
@@ -262,9 +263,10 @@ function CatalogStatus({ state, retry, empty, previousReadAt }: {
   );
 }
 
-export function CatalogScreen({ onBack, onBranch }: {
+export function CatalogScreen({ onBack, onBranch, forAvailability = false }: {
   onBack: () => void;
   onBranch: (branch: CatalogBranch) => void;
+  forAvailability?: boolean;
 }) {
   const { state, displayed, previousReadAt, retry } = useCatalog('/api/branches', 'branches');
 
@@ -275,7 +277,8 @@ export function CatalogScreen({ onBack, onBranch }: {
         <View style={styles.group}>
           {displayed.map((item, index) => (
             <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name}
-              accessibilityHint="Открывает список услуг филиала" onPress={() => onBranch(item)}
+              accessibilityHint={forAvailability ? 'Открывает услуги для онлайн-записи' : 'Открывает список услуг филиала'}
+              onPress={() => onBranch(item)}
               style={({ pressed }) => [styles.branch, index > 0 && styles.separator, pressed && ui.rowPressed]}>
               <Text style={[ui.body, styles.branchName]}>{item.name}</Text>
               <Text accessibilityElementsHidden importantForAccessibility="no" style={ui.buttonLabel}>›</Text>
@@ -308,7 +311,7 @@ export function CatalogServices({ branch, online = false, onBack, onOnline, onSe
         <View style={styles.header}>
           <PageHeader title={online ? "Онлайн-доступность" : "Услуги филиала"} badge="Данные MyDoc" subtitle={branch.name} onBack={onBack} />
           <Text style={ui.muted}>{online
-            ? 'Выберите услугу, чтобы посмотреть врачей и окна. Подтверждение записи недоступно.'
+            ? 'Выберите услугу, чтобы посмотреть врачей и свободные окна.'
             : 'Общий справочник услуг филиала.'}</Text>
           {!online && state.kind === 'ready' && displayed.length > 0 &&
             <Action label="Проверить онлайн-доступность" variant="secondary" onPress={onOnline} />}
@@ -368,11 +371,15 @@ export function CatalogStaff({ branch, service, onBack, onStaff }: {
   );
 }
 
-type WindowSelection = { branch: CatalogBranch; service: CatalogBranch; staff: CatalogBranch };
+type WindowSelection = { branch: CatalogBranch; service: CatalogBranch; staff: CatalogBranch; bookingSession?: string };
 type ReviewSelection = { day: string; time: string };
 
+function isTime(time: string) {
+  return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+}
+
 function timeFits(availability: Availability | undefined, time: string) {
-  if (!availability?.duration || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return false;
+  if (!availability?.duration || !isTime(time)) return false;
   const { duration, windows } = availability;
   const [hours, minutes] = time.split(':').map(Number);
   const start = hours * 3600 + minutes * 60;
@@ -390,7 +397,7 @@ export function CatalogWindows({ onBack, onReview, review, ...selection }: Windo
     onDates={setKnownDates} onDate={setDate} review={review} onReview={onReview} onBack={onBack} />;
 }
 
-function WindowsForDay({ branch, service, staff, date, knownDates, onDates, onDate, onBack, onReview, review }: WindowSelection & {
+function WindowsForDay({ branch, service, staff, bookingSession, date, knownDates, onDates, onDate, onBack, onReview, review }: WindowSelection & {
   date?: string;
   knownDates: string[];
   onDates: (dates: string[]) => void;
@@ -417,7 +424,7 @@ function WindowsForDay({ branch, service, staff, date, knownDates, onDates, onDa
   }, [availability, onDates]);
 
   if (review) return <BookingReview branch={branch} service={service} staff={staff} path={windowPath}
-    day={review.day} time={review.time} onBack={onBack} />;
+    bookingSession={bookingSession} day={review.day} time={review.time} onBack={onBack} />;
 
   const currentDay = date ?? availability?.day;
   const listedDates = availability?.dates.length ? availability.dates : knownDates;
@@ -426,10 +433,11 @@ function WindowsForDay({ branch, service, staff, date, knownDates, onDates, onDa
     <Page title="Свободные окна" subtitle={branch.name + ' · ' + service.name} badge="Данные MyDoc" onBack={onBack}>
       <Text style={ui.heading}>{staff.name}</Text>
       {choices.length > 0 && (
-        <View style={ui.row}>
+        <ScrollView horizontal contentContainerStyle={styles.dates}
+          keyboardShouldPersistTaps="handled" accessibilityLabel="Дни приёма">
           {choices.map((day) => <Action key={day} label={day.split('-').reverse().join('.')}
             selected={day === currentDay} onPress={() => { if (day !== currentDay) onDate(day); }} />)}
-        </View>
+        </ScrollView>
       )}
       {availability?.day && <Text style={ui.body}>{availability.day.split('-').reverse().join('.')} · время клиники (UTC+5)</Text>}
       <CatalogStatus state={state} retry={retry} empty="MyDoc не вернул свободных окон для этого врача и услуги." />
@@ -442,26 +450,30 @@ function WindowsForDay({ branch, service, staff, date, knownDates, onDates, onDa
           ))}
         </View>
       )}
-      {availability?.day && displayed.length > 0 && (availability.duration ? (
+      {currentDay && (bookingSession || (availability?.duration && displayed.length > 0)) && (
         <>
-          <Text style={ui.body}>Длительность приёма: {Math.floor(availability.duration / 60)} мин
-            {availability.duration % 60 ? ' ' + availability.duration % 60 + ' сек' : ''}</Text>
+          {!!availability?.duration && <Text style={ui.body}>Длительность приёма: {Math.floor(availability.duration / 60)} мин
+            {availability.duration % 60 ? ' ' + availability.duration % 60 + ' сек' : ''}</Text>}
           <Text style={ui.body}>Проверьте время начала (ЧЧ:ММ)</Text>
           <TextInput style={ui.input} accessibilityLabel="Время начала" placeholder="08:30"
             placeholderTextColor={colors.muted} value={time} maxLength={5} onChangeText={setTime} />
-          {!!time && !timeFits(availability, time) &&
+          {!!time && (!isTime(time) || (!bookingSession && !timeFits(availability, time))) &&
             <Text style={ui.muted}>Введите время в формате ЧЧ:ММ. Весь приём должен помещаться в одно окно.</Text>}
           <Action label="Проверить выбранное время" variant="primary" disabled={!timeFits(availability, time)} onPress={() => {
-            if (availability.day && timeFits(availability, time)) onReview(availability.day, time);
+            if (timeFits(availability, time)) onReview(currentDay, time);
           }} />
+          {bookingSession && <Action label="Открыть прежнюю попытку" variant="subtle"
+            disabled={!isTime(time)} onPress={() => onReview(currentDay, time)} />}
         </>
-      ) : <Text style={ui.muted}>MyDoc не вернул длительность приёма. Проверка времени недоступна.</Text>)}
+      )}
+      {availability?.day && displayed.length > 0 && !availability.duration &&
+        <Text style={ui.muted}>MyDoc не вернул длительность приёма. Проверка времени недоступна.</Text>}
       <Text style={ui.muted}>Свободные окна могут измениться. Проверка времени не резервирует приём.</Text>
     </Page>
   );
 }
 
-function BookingReview({ branch, service, staff, path, day, time, onBack }: WindowSelection & {
+function BookingReview({ branch, service, staff, bookingSession, path, day, time, onBack }: WindowSelection & {
   path: string;
   day: string;
   time: string;
@@ -478,13 +490,16 @@ function BookingReview({ branch, service, staff, path, day, time, onBack }: Wind
           ? 'По последнему ответу MyDoc приём помещается в свободное окно.'
           : 'Приём больше не помещается в свободное окно. Вернитесь и выберите другое время.'}</Text>
       ) : <CatalogStatus state={state} retry={retry} empty="Нет данных о доступности." />}
-      <Text style={ui.muted}>Визит не создан. Для отправки записи нужен подтверждённый вход пациента.</Text>
+      {bookingSession ? <BookingConfirmation session={bookingSession} available={available}
+        selection={{ branchId: branch.id, serviceId: service.id, staffId: staff.id, day, time }} />
+        : <Text style={ui.muted}>Визит не создан. Для отправки записи нужен подтверждённый вход пациента.</Text>}
     </Page>
   );
 }
 
 const styles = StyleSheet.create({
   list: { gap: 0 },
+  dates: { gap: spacing.sm, paddingBottom: spacing.sm },
   header: { gap: spacing.base, paddingBottom: spacing.lg },
   footer: { paddingTop: spacing.base },
   group: { backgroundColor: colors.surface, borderRadius: radius.md, borderCurve: 'continuous', overflow: 'hidden' },

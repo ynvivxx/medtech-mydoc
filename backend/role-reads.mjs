@@ -10,6 +10,36 @@ export function createRoleReader(options) {
   if (!id(maxPages)) throw new Error('Лимит страниц журнала должен быть целым положительным числом.');
 
   return {
+    async patientExam(session, { branchId, examId } = {}) {
+      if (!id(branchId) || !id(examId)) return { status: 'invalid' };
+      try {
+        const actor = await options.authorize(session, branchId);
+        if (actor?.role !== 'patient' || !id(actor.patientId) ||
+            !Array.isArray(actor.branchIds) || !actor.branchIds.includes(branchId)) {
+          return { status: 'forbidden' };
+        }
+        const response = await request('patient-seeing', {
+          id: examId, patient_id: actor.patientId, branch_id: branchId, status: 1,
+        });
+        const rows = response?.Data;
+        const pagination = response?.Pagination;
+        if (response?.IsSuccess !== true || !Array.isArray(rows) ||
+            pagination?.HasMore !== false || pagination.TotalCount !== rows.length || rows.length > 1) {
+          return { status: 'unavailable' };
+        }
+        if (!rows.length) return { status: 'not_found' };
+        const exam = rows[0];
+        if (exam?.id !== examId || exam.patient_id !== actor.patientId || exam.branch_id !== branchId ||
+            exam.status !== 1 || !id(exam.user_id) || !id(exam.create_date)) {
+          return { status: 'unavailable' };
+        }
+        // The published contract does not link the exam to a visit or define details.data.
+        return { status: 'ready', exam: { id: examId, branchId, doctorId: exam.user_id, createdAt: exam.create_date } };
+      } catch {
+        return { status: 'unavailable' };
+      }
+    },
+
     async appointments(session, { branchId, day } = {}) {
       if (!id(branchId) || !isDate(day)) return { status: 'invalid' };
       let actor;

@@ -1,0 +1,11 @@
+{
+  "build": {
+    "android-review": {
+      "distribution": "internal",
+      "environment": "preview",
+      "android": {
+        "buildType": "apk"
+      }
+    }
+  }
+}

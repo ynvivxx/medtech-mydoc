@@ -52,12 +52,11 @@ function rejection(result) {
   }
 }
 
-// Keep this server-side and behind a verified MyDoc session. The public catalog server
-// deliberately never imports or exposes this write path.
+// Keep this server-side and behind a verified MyDoc session.
 export function createBooking(options) {
   if (typeof options.authorize !== 'function') throw new Error('Для записи нужен подтверждённый контракт сессии MyDoc.');
   const { attempts } = options;
-  if (!['find', 'reserve', 'release', 'saveReceipt', 'markConfirmed', 'markCancelled']
+  if (!['find', 'hasPendingInDay', 'reserve', 'release', 'saveReceipt', 'markConfirmed', 'markCancelled']
     .every((method) => typeof attempts?.[method] === 'function')) {
     throw new Error('Для записи необходимо постоянное хранилище попыток с атомарным резервированием.');
   }
@@ -199,10 +198,14 @@ export function createBooking(options) {
       const selectionContext = await context(session, input);
       const { outcome, attemptKey } = selectionContext;
       if (outcome) return outcome;
-      await inFlight.get(attemptKey)?.result;
       try {
+        await inFlight.get(attemptKey)?.result;
         const entry = attempts.find(selectionContext);
-        return entry?.attemptKey === attemptKey ? checkJournal(selectionContext, entry) : { status: 'no_attempt' };
+        if (entry) return checkJournal(selectionContext, entry);
+        // Without a receipt, a different selection in this clinic/day cannot safely
+        // be attributed to this request or treated as proof that no prior write exists.
+        return attempts.hasPendingInDay(selectionContext.scopeKey)
+          ? { status: 'pending_review' } : { status: 'no_attempt' };
       } catch {
         return { status: 'unavailable' };
       }

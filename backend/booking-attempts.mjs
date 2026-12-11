@@ -44,6 +44,10 @@ export function createSqliteBookingAttempts(file) {
     WHERE scope_key = ? AND starts_at < ? AND ends_at > ?
       AND confirmed = 0 AND cancelled = 0 LIMIT 1
   `);
+  const pendingInDay = db.prepare(`
+    SELECT 1 FROM booking_attempts
+    WHERE scope_key = ? AND confirmed = 0 AND cancelled = 0 LIMIT 1
+  `);
   const insert = db.prepare(`
     INSERT INTO booking_attempts (attempt_key, selection_key, scope_key, starts_at, ends_at)
     VALUES (?, ?, ?, ?, ?)
@@ -56,6 +60,7 @@ export function createSqliteBookingAttempts(file) {
 
   return {
     find,
+    hasPendingInDay: (scopeKey) => Boolean(pendingInDay.get(scopeKey)),
     reserve(selection) {
       const { attemptKey, selectionKey, scopeKey, start, end } = selection;
       db.exec('BEGIN IMMEDIATE');

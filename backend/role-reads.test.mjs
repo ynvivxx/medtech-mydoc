@@ -7,6 +7,37 @@ const time = Date.parse(day + 'T10:30:00+05:00') / 1000;
 const row = { id: 81, branch_id: 4, patient_id: 303, master_id: 22,
   rec_status: 1, timefrom: time, status: 1, comment: 'Не передавать', token: 'Не передавать' };
 
+test('читает только метаданные готового осмотра из разрешённой карты', async () => {
+  const exam = { id: 55, patient_id: 303, user_id: 22, branch_id: 4, create_date: time, status: 1,
+    token: 'Не передавать', details: [{ data: 'Не передавать' }] };
+  const calls = [];
+  let response = { IsSuccess: true, Data: [exam], Pagination: { TotalCount: 1, HasMore: false } };
+  const reader = createRoleReader({
+    authorize: async (session) => ({ role: session, patientId: 303, branchIds: [4] }),
+    request: async (path, query) => {
+      calls.push([path, query]);
+      return response;
+    },
+  });
+  const selection = { branchId: 4, examId: 55, patientId: 999 };
+  assert.deepEqual(await reader.patientExam('doctor', selection), { status: 'forbidden' });
+  assert.deepEqual(await reader.patientExam('patient', { ...selection, branchId: 5 }), { status: 'forbidden' });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await reader.patientExam('patient', selection), {
+    status: 'ready', exam: { id: 55, branchId: 4, doctorId: 22, createdAt: time },
+  });
+  assert.deepEqual(calls, [['patient-seeing', { id: 55, patient_id: 303, branch_id: 4, status: 1 }]]);
+
+  for (const mismatch of [{ id: 56 }, { patient_id: 999 }, { branch_id: 5 }, { status: 0 }]) {
+    response.Data = [{ ...exam, ...mismatch }];
+    assert.deepEqual(await reader.patientExam('patient', selection), { status: 'unavailable' });
+  }
+  response = { IsSuccess: true, Data: [], Pagination: { TotalCount: 0, HasMore: false } };
+  assert.deepEqual(await reader.patientExam('patient', selection), { status: 'not_found' });
+  response.IsSuccess = false;
+  assert.deepEqual(await reader.patientExam('patient', selection), { status: 'unavailable' });
+});
+
 test('читает один день с серверной областью пациента или врача', async () => {
   const calls = [];
   const reader = createRoleReader({

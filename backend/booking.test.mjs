@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,6 +8,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createSqliteBookingAttempts } from './booking-attempts.mjs';
 import { createBooking } from './booking.mjs';
+import { createBookingHttp } from './booking-http.mjs';
+import { createCatalogServer } from './server.mjs';
 
 const selection = { attemptId: randomUUID(), branchId: 4, serviceId: 10, staffId: 22, day: '2026-12-12', time: '10:30' };
 const actor = { role: 'patient', patientId: 303, countryId: 1, sourceId: 21, branchIds: [4] };
@@ -83,6 +86,40 @@ test('проверяет окно, отправляет один POST и под�
   assert.deepEqual(calls[4].query, { branch_id: '4', patient_id: '303', id: '18' });
 });
 
+test('закрытый HTTP-путь подтверждает визит только после журнала и повторяет только чтение', async (t) => {
+  let visible = false;
+  const { booking, calls, posts } = fixture(t, { journal: () => complete(visible ? [record] : []) });
+  const publicServer = createCatalogServer(null).listen(0, '127.0.0.1');
+  const privateServer = createCatalogServer(null, { booking: createBookingHttp(booking) }).listen(0, '127.0.0.1');
+  for (const server of [publicServer, privateServer]) {
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+  }
+  await Promise.all([once(publicServer, 'listening'), once(privateServer, 'listening')]);
+  async function post(server, path, session, input = selection) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (session) headers.Authorization = 'Bearer ' + session;
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/booking/' + path, {
+      method: 'POST', headers, body: JSON.stringify(input),
+    });
+    return [response.status, await response.json()];
+  }
+  assert.deepEqual(await post(publicServer, 'confirm', 'trusted'), [404, { code: 'NOT_FOUND' }]);
+  assert.deepEqual(await post(privateServer, 'confirm'), [401, { status: 'forbidden' }]);
+  for (const session of ['fixture-token', 'doctor']) {
+    assert.deepEqual(await post(privateServer, 'confirm', session), [403, { status: 'forbidden' }]);
+  }
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await post(privateServer, 'confirm', 'trusted', { ...selection, sourceId: 111, patientId: 999 }),
+    [200, { status: 'unknown' }]);
+  assert.equal(posts().length, 1);
+  assert.equal(posts()[0].body.cl_id, actor.patientId);
+  assert.equal(posts()[0].body.source, actor.sourceId);
+  visible = true;
+  assert.deepEqual(await post(privateServer, 'reconcile', 'trusted'), [200, { status: 'confirmed', appointmentId: 18 }]);
+  assert.equal(calls.at(-1).route, 'journal');
+  assert.equal(posts().length, 1);
+});
+
 test('без доверенной сессии, корректной даты, длительности или подходящего окна запись запрещена', async (t) => {
   const { booking, calls } = fixture(t);
   assert.deepEqual(await booking.confirm('wrong', selection), { status: 'forbidden' });
@@ -132,9 +169,30 @@ test('при потере ответа перезапуск сверяет жу�
   assert.deepEqual(await booking.confirm('trusted', selection), { status: 'unknown', candidateId: 18 });
   const freshId = { ...selection, attemptId: randomUUID() };
   assert.deepEqual(await booking.confirm('trusted', freshId), { status: 'pending_review' });
-  assert.deepEqual(await booking.reconcile('trusted', freshId), { status: 'no_attempt' });
+  assert.deepEqual(await booking.reconcile('trusted', freshId), { status: 'unknown', candidateId: 18 });
   assert.equal(first.posts().length, 1);
   assert.equal(first.calls.find(({ route }) => route === 'journal').query.id, undefined);
+});
+
+test('другое устройство находит прежнюю попытку; другая карта её не наследует', async (t) => {
+  let visible = false;
+  const first = fixture(t, {
+    authorize: async (session) => session === 'first' || session === 'second' ? actor
+      : session === 'different-patient' ? { ...actor, patientId: 404 } : null,
+    journal: () => complete(visible ? [record] : []),
+  });
+  const original = { ...selection, attemptId: randomUUID() };
+  assert.deepEqual(await first.booking.confirm('first', original), { status: 'unknown' });
+  first.close();
+  const { booking } = first.connect();
+  const fresh = { ...selection, attemptId: randomUUID() };
+  assert.deepEqual(await booking.reconcile('second', fresh), { status: 'unknown' });
+  assert.deepEqual(await booking.reconcile('second', { ...fresh, time: '10:15' }), { status: 'pending_review' });
+  assert.deepEqual(await booking.reconcile('different-patient', original), { status: 'no_attempt' });
+  visible = true;
+  assert.deepEqual(await booking.reconcile('second', fresh), { status: 'confirmed', appointmentId: 18 });
+  assert.deepEqual(await booking.confirm('second', fresh), { status: 'pending_review' });
+  assert.equal(first.posts().length, 1);
 });
 
 test('два экземпляра с одним файлом резервируют один POST на выбор', async (t) => {

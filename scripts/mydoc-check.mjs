@@ -3,9 +3,11 @@ import { pathToFileURL } from 'node:url';
 
 const usage = [
   'node scripts/mydoc-check.mjs branches',
+  'node scripts/mydoc-check.mjs sources',
   'node scripts/mydoc-check.mjs catalog <branch-id> [service-id]',
   'node scripts/mydoc-check.mjs booking <branch-id> <service-id> <staff-id> [YYYY-MM-DD]',
   'node scripts/mydoc-check.mjs visit <branch-id> <visit-id>',
+  'node scripts/mydoc-check.mjs exam <branch-id> <test-patient-id> <exam-id>',
 ].join('\n');
 
 function id(value) {
@@ -93,6 +95,12 @@ export async function run(args, { env = process.env, fetcher = fetch, pause = wa
       const branches = rows(await read('branches'));
       return { branchIds: branches.map((branch) => id(branch.id)) };
     }
+    case 'sources': {
+      if (values.length !== 0) throw new Error(usage);
+      const read = apiReader(env, fetcher, pause);
+      const sources = rows(await read('patientsources', { page: 1, limit: 100 }));
+      return { firstPageSourceIds: sources.map((item) => id(item.id)) };
+    }
     case 'catalog': {
       if (values.length < 1 || values.length > 2) throw new Error(usage);
       const [branchId, serviceId] = values.map(id);
@@ -154,6 +162,22 @@ export async function run(args, { env = process.env, fetcher = fetch, pause = wa
         throw new Error('Журнал не подтвердил одну запись с указанными ID и филиалом.');
       }
       return { branchId, visitId, confirmedInJournal: true };
+    }
+    case 'exam': {
+      if (values.length !== 3) throw new Error(usage);
+      const [branchId, patientId, examId] = values.map(id);
+      const read = apiReader(env, fetcher, pause);
+      const exams = rows(await read('patient-seeing', {
+        branch_id: branchId, patient_id: patientId, id: examId, status: 1,
+      }));
+      if (!exams.length) return { found: false };
+      const [exam] = exams;
+      if (exams.length !== 1 || exam.id !== examId || exam.branch_id !== branchId ||
+          exam.patient_id !== patientId || exam.status !== 1) {
+        throw new Error('Ответ осмотра вышел за рамки подготовленной тестовой карты.');
+      }
+      const hasDetails = Array.isArray(exam.details);
+      return { found: true, status: 1, hasDetails, detailCount: hasDetails ? exam.details.length : 0 };
     }
     default:
       throw new Error(usage);

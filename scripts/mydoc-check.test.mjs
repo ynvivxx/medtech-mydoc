@@ -67,6 +67,22 @@ test('подтверждает запись только в запрошенно
   await assert.rejects(run(['visit', '4', '18'], options), /не подтвердил/);
 });
 
+test('источники и осмотр проверяются без вывода имён, токена и деталей', async () => {
+  const exam = { id: 55, branch_id: 4, patient_id: 303, status: 1, token: 'не выводить',
+    details: [{ data: 'не выводить' }] };
+  const { options, calls } = session(
+    success([{ id: 21, name: 'не выводить' }]), success([exam]),
+    success([{ ...exam, patient_id: 999 }]), success([]),
+  );
+  const args = ['exam', '4', '303', '55'];
+  assert.deepEqual(await run(['sources'], options), { firstPageSourceIds: [21] });
+  assert.deepEqual(await run(args, options), { found: true, status: 1, hasDetails: true, detailCount: 1 });
+  await assert.rejects(run(args, options), /вышел за рамки/);
+  assert.deepEqual(await run(args, options), { found: false });
+  assert.equal(calls[0], 'https://mydoc.example/api/patientsources?page=1&limit=100');
+  assert.equal(calls[1], 'https://mydoc.example/api/patient-seeing?branch_id=4&patient_id=303&id=55&status=1');
+});
+
 test('отличает отказ авторизации и отказ API при HTTP 200, не раскрывая ответ', async () => {
   const { options } = session(
     new Response(null, { status: 401 }),

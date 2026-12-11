@@ -38,6 +38,13 @@ export function useAppNavigation<T>(initialRoute: T) {
     update(next);
   }
 
+  function replace(route: T) {
+    const depth = current.current.length - 1;
+    const next = [...current.current.slice(0, depth), route];
+    if (web.current) web.current.frames[depth] = next;
+    update(next);
+  }
+
   function setDraftDirty(value: boolean) {
     if (dirty.current === value) return;
     dirty.current = value;
@@ -66,15 +73,17 @@ export function useAppNavigation<T>(initialRoute: T) {
     return true;
   }
 
-  function finishFlow(anchorDepth: number, result: T) {
+  function finishFlow(source: T, anchorDepth: number, result: T) {
+    if (current.current.at(-1) !== source) return false;
     const browser = web.current;
     if (browser) {
-      if (browser.nextAfterBack) return;
+      if (browser.nextAfterBack) return false;
       browser.nextAfterBack = { depth: anchorDepth, route: result };
       window.history.go(anchorDepth - (current.current.length - 1));
     } else {
       update([...current.current.slice(0, anchorDepth + 1), result]);
     }
+    return true;
   }
 
   useEffect(() => {
@@ -121,5 +130,5 @@ export function useAppNavigation<T>(initialRoute: T) {
     };
   }, []);
 
-  return { routes, go, back, finishFlow, setDraftDirty };
+  return { routes, go, replace, back, finishFlow, setDraftDirty };
 }
