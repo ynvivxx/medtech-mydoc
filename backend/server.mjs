@@ -1,10 +1,10 @@
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
-import { CatalogPageChangedError, MyDocHttpError, createCatalog, isDate } from './catalog.mjs';
+import { CatalogPageChangedError, MyDocHttpError, createCatalog, createMyDocRequest, isDate } from './catalog.mjs';
 
 const accessErrors = new Map([[401, 'MYDOC_UNAUTHORIZED'], [403, 'MYDOC_FORBIDDEN'], [404, 'MYDOC_NOT_FOUND']]);
 
-export function createCatalogServer(catalog, { webOrigin, workspaces, booking } = {}) {
+export function createCatalogServer(catalog, { webOrigin, workspaces, booking, testVisit } = {}) {
   return createServer(async (req, res) => {
     if (webOrigin && req.headers.origin === webOrigin) {
       res.setHeader('Access-Control-Allow-Origin', webOrigin);
@@ -16,7 +16,8 @@ export function createCatalogServer(catalog, { webOrigin, workspaces, booking } 
     };
 
     const [path, query] = req.url?.split('?', 2) ?? [];
-    const handler = booking?.matches(path) ? booking : workspaces?.matches(path) ? workspaces : null;
+    const handler = testVisit?.matches(path) ? testVisit :
+      booking?.matches(path) ? booking : workspaces?.matches(path) ? workspaces : null;
     if (handler) {
       if (req.method === 'OPTIONS' && webOrigin && req.headers.origin === webOrigin) {
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
@@ -86,19 +87,27 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const demo = MYDOC_DEMO_DB ? await import('./demo-workspaces.mjs') : null;
     if (!MYDOC_API_TOKEN && !demo) throw new Error('Missing configuration');
-    const catalog = MYDOC_API_TOKEN ? createCatalog({
+    const request = MYDOC_API_TOKEN ? createMyDocRequest({
       token: MYDOC_API_TOKEN,
       baseUrl: MYDOC_API_BASE_URL ?? 'https://api.my-doc.kz/api/',
     }) : null;
+    const catalog = request ? createCatalog({ request }) : null;
+    let testRoutes;
+    if (process.env.MYDOC_TEST_VISIT || process.env.MYDOC_TEST_BOOKING) {
+      const { configureTestVisit } = await import('./test-visit.mjs');
+      testRoutes = configureTestVisit(request, process.env);
+    }
     const host = MYDOC_HOST ?? '127.0.0.1';
     const port = Number(MYDOC_PORT ?? process.env.PORT ?? 8090);
-    createCatalogServer(catalog, {
-      webOrigin: MYDOC_WEB_ORIGIN, workspaces: demo?.openDemoWorkspaces(MYDOC_DEMO_DB),
-    }).listen(port, host, () => {
+    const server = createCatalogServer(catalog, {
+      webOrigin: MYDOC_WEB_ORIGIN, workspaces: demo?.openDemoWorkspaces(MYDOC_DEMO_DB), ...testRoutes,
+    });
+    if (testRoutes) server.once('close', testRoutes.close);
+    server.listen(port, host, () => {
       console.log('MyDoc server: http://' + host + ':' + port);
     });
   } catch {
-    console.error('Не удалось настроить сервер. Проверьте MYDOC_API_TOKEN, MYDOC_API_BASE_URL и MYDOC_DEMO_DB.');
+    console.error('Не удалось настроить сервер. Проверьте параметры MyDoc, учебной базы и тестового визита.');
     process.exitCode = 1;
   }
 }

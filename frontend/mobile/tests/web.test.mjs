@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { glob, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -10,8 +11,9 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
-import { createCatalog } from '../../../backend/catalog.mjs';
+import { createCatalog, createMyDocRequest } from '../../../backend/catalog.mjs';
 import { createCatalogServer } from '../../../backend/server.mjs';
+import { configureTestVisit, createTestVisit, openTestVisitProtocols } from '../../../backend/test-visit.mjs';
 import { openDemoWorkspaces } from '../../../backend/demo-workspaces.mjs';
 import { formatDemoDay } from '../demo.ts';
 
@@ -33,6 +35,8 @@ let workspaces;
 let serveDemo;
 let demoDb;
 let demoDir;
+let serveTestVisit;
+let serveBooking;
 
 const day1 = '2026-12-12';
 const day2 = '2026-12-13';
@@ -96,6 +100,8 @@ before(async () => {
   web = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, origin).pathname);
     if (path.startsWith('/api/demo/')) return serveDemo(req, res);
+    if (path.startsWith('/api/booking/test-visit') && serveTestVisit) return serveTestVisit(req, res);
+    if (path.startsWith('/api/booking/') && serveBooking) return serveBooking(req, res);
     if (path.startsWith('/api/')) return serveCatalog(req, res);
     const file = assets.get(path === '/' ? '/index.html' : path);
     if (!file) return res.writeHead(404).end();
@@ -109,7 +115,9 @@ before(async () => {
     {
       cwd: expoRoot,
       timeout: 90_000,
-      env: { ...process.env, CI: '1', EXPO_NO_TELEMETRY: '1', EXPO_PUBLIC_CATALOG_URL: origin, MYDOC_API_TOKEN: '' },
+      env: { ...process.env, CI: '1', EXPO_NO_TELEMETRY: '1', EXPO_PUBLIC_CATALOG_URL: origin,
+        EXPO_PUBLIC_MYDOC_TEST_VISIT: '1', MYDOC_API_TOKEN: '', MYDOC_TEST_VISIT: '', MYDOC_TEST_VISIT_CODE: '',
+        MYDOC_TEST_BOOKING: '', MYDOC_TEST_BOOKING_CODE: '', MYDOC_TEST_BOOKING_DB: '' },
     },
   );
   for await (const name of glob('**/*', { cwd: output })) {
@@ -145,6 +153,100 @@ async function screenshot(page, name) {
   await page.screenshot({ path: join(directory, name + '.png') });
 }
 
+test('контрольная запись: каталог, один synthetic POST, восстановление статуса и список визитов', async (t) => {
+  installFixture();
+  const patientCode = randomBytes(32).toString('base64url');
+  const dispatchCode = randomBytes(32).toString('base64url');
+  const visit = { code: patientCode, appointmentId: 18, patientId: 303, branchId: 7, staffId: 333,
+    serviceId: 101, day: day1, time: '08:00', duration: 1800 };
+  const config = { code: dispatchCode, file: join(demoDir, 'booking-attempts-test.sqlite'), sourceId: 57, countryId: 1,
+    serviceId: 101, staffId: 333, day: day2, time: '09:00' };
+  const old = { id: 18, branch_id: 7, patient_id: 303, master_id: 333, rec_status: 1,
+    day: 1797015600, timefrom: 28800, timeto: 30600, details: [{ service_id: 101, detail_status: 1, duration: 1800 }] };
+  const next = { ...old, id: 19, day: 1797102000, timefrom: 32400, timeto: 34200 };
+  const calls = [];
+  let created = false;
+  const request = createMyDocRequest({ token: 'fixture-booking-token', baseUrl: 'https://fixture.invalid/api/',
+    pause: async () => {}, fetcher: async (url, options) => {
+      const name = url.pathname.split('/').at(-1);
+      const query = Object.fromEntries(url.searchParams);
+      const body = options.body ? JSON.parse(options.body) : undefined;
+      calls.push({ name, method: options.method, body, query });
+      const success = (Data, Pagination = null) => Response.json({ IsSuccess: true, Data, Pagination });
+      if (name === 'branches') return success([branch], { Page: 1, Limit: 100, TotalCount: 1, TotalPages: 1 });
+      if (name === 'bookingstaff') return success([staff]);
+      if (name === 'bookingavailability') return success({ date: day2, master_id: 333, service_ids: [101],
+        min_duration: 1800, slots: [{ from: 32400, to: 36000, from_time: '09:00', to_time: '10:00' }] });
+      if (name === 'appointments') {
+        assert.equal(created, false);
+        created = true;
+        return success({ id: 19, patient_id: 303, master_id: 333, day: day2, time_from: '09:00', time_to: '09:30', duration: 1800 });
+      }
+      assert.equal(name, 'journal');
+      const data = query.id === '18' ? [old] : created ? [next] : [];
+      return success(data, { HasMore: false, TotalCount: data.length });
+    },
+  });
+  let routes;
+  function start() {
+    const { code: _patientCode, ...receipt } = visit;
+    const { code: _bookingCode, file, ...selection } = config;
+    routes = configureTestVisit(request, { MYDOC_TEST_VISIT: JSON.stringify(receipt), MYDOC_TEST_VISIT_CODE: patientCode,
+      MYDOC_TEST_BOOKING: JSON.stringify(selection), MYDOC_TEST_BOOKING_CODE: dispatchCode, MYDOC_TEST_BOOKING_DB: file },
+    { now: () => Date.parse('2026-12-12T00:00:00Z') });
+    [serveBooking] = createCatalogServer(null, routes).listeners('request');
+    serveTestVisit = serveBooking;
+  }
+  start();
+  t.after(() => { routes.close(); serveBooking = undefined; serveTestVisit = undefined; });
+  const selection = { branchId: 7, serviceId: 101, staffId: 333, day: day2, time: '09:00',
+    attemptId: 'b1da8aa7-e5a6-4bed-a755-3aa8b47bb912' };
+  async function submit(code, fields = selection) {
+    return fetch(origin + '/api/booking/confirm', { method: 'POST',
+      headers: { Authorization: 'Bearer ' + code, 'Content-Type': 'application/json' }, body: JSON.stringify(fields) });
+  }
+  assert.equal((await submit(patientCode)).status, 403);
+  assert.equal((await submit(dispatchCode, { ...selection, branchId: 8 })).status, 403);
+  assert.equal((await submit(dispatchCode, { ...selection, staffId: 334 })).status, 403);
+  assert.equal((await submit(dispatchCode, { ...selection, day: day1, time: '08:00' })).status, 403);
+  assert.equal(calls.length, 0);
+  const page = await open(t);
+  async function enter(target) {
+    await click(target, 'Проверить контрольный визит MyDoc');
+    await target.getByLabel('Код проверки MyDoc').fill(dispatchCode);
+    await click(target, 'Перечитать журнал MyDoc');
+    await show(target, 'Мои визиты');
+  }
+  await enter(page);
+  await click(page, 'Посмотреть свободные окна MyDoc');
+  await click(page, branch.name);
+  await click(page, service.name);
+  await click(page, staff.fullname);
+  await click(page, 'Открыть согласованное контрольное время');
+  await page.route('**/api/booking/confirm', async (route) => {
+    const response = await route.fetch();
+    assert.deepEqual(await response.json(), { status: 'confirmed', appointmentId: 19 });
+    await route.abort('connectionreset');
+  }, { times: 1 });
+  await click(page, 'Создать контрольный визит');
+  await show(page, /Результат пока неизвестен/);
+  await click(page, 'Проверить статус записи');
+  await show(page, 'Запись подтверждена в журнале MyDoc. Номер визита: 19');
+  await click(page, 'Открыть мои визиты');
+  await show(page, 'Визит №19');
+  const write = calls.filter(({ method }) => method === 'POST');
+  assert.deepEqual(write, [{ name: 'appointments', method: 'POST', query: {}, body: { branch_id: 7, master_id: 333,
+    service_ids: '101', day: day2, time_from: '09:00', country_id: 1, source: 57, cl_id: 303 } }]);
+  assert.ok(calls.some(({ name, query }) => name === 'journal' && query.id === '19' && query.patient_id === '303'));
+  routes.close();
+  start();
+  const independent = await open(t);
+  await enter(independent);
+  await show(independent, 'Визит №19');
+  await submit(dispatchCode, { ...selection, patientId: 777, sourceId: 777 });
+  assert.equal(calls.filter(({ method }) => method === 'POST').length, 1);
+});
+
 async function open(t, size = { width: 390, height: 844 }) {
   const page = await browser.newPage({ viewport: size, isMobile: true, hasTouch: true });
   await page.clock.setFixedTime(demoNow);
@@ -158,6 +260,126 @@ async function openShared(page, code) {
   await click(page, 'Совместная проверка по коду');
   await page.getByLabel('Код учебного кабинета').fill(code);
   await click(page, 'Открыть учебный кабинет');
+}
+
+const liveTestVisit = process.env.MYDOC_TEST_VISIT && process.env.MYDOC_API_TOKEN;
+for (const live of [false, true]) {
+  test(`контрольный визит: ${live ? 'живое чтение MyDoc' : 'проверка доступа и серверной области'}`,
+    { skip: live && !liveTestVisit }, async (t) => {
+      const code = randomBytes(32).toString('base64url');
+      const doctorCode = randomBytes(32).toString('base64url');
+      const visit = live ? JSON.parse(process.env.MYDOC_TEST_VISIT) : {
+        appointmentId: 18, patientId: 303, branchId: 4, staffId: 22, serviceId: 10,
+        day: '2026-12-12', time: '08:00', duration: 1800,
+      };
+      const calls = [];
+      const upstream = live ? createMyDocRequest({ token: process.env.MYDOC_API_TOKEN,
+        baseUrl: 'https://api.my-doc.kz/api/' }) : async () => ({ IsSuccess: true,
+        Data: [{ id: 18, branch_id: 4, patient_id: 303, master_id: 22, rec_status: 1,
+          day: 1797015600, timefrom: 28800, timeto: 30600,
+          details: [{ service_id: 10, detail_status: 1, duration: 1800 }] }],
+        Pagination: { TotalCount: 1, HasMore: false },
+      });
+      const filename = join(demoDir, live ? 'live-protocol.sqlite' : 'fixture-protocol.sqlite');
+      let store = openTestVisitProtocols(filename);
+      const recorder = async (...args) => {
+        calls.push(args);
+        return upstream(...args);
+      };
+      function connect() {
+        const testVisit = createTestVisit(recorder, { ...visit, code, doctorCode, protocols: store });
+        [serveTestVisit] = createCatalogServer(null, { testVisit }).listeners('request');
+      }
+      connect();
+      t.after(() => { serveTestVisit = undefined; store.close(); });
+      const endpoint = origin + '/api/booking/test-visit';
+      const response = await fetch(endpoint, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + code },
+      });
+      assert.equal(response.status, 405);
+      assert.equal((await fetch(endpoint + '?branchId=999&appointmentId=' + visit.appointmentId, {
+        headers: { Authorization: 'Bearer ' + doctorCode },
+      })).status, 403);
+      assert.equal((await fetch(endpoint + '/protocol', { method: 'POST', headers: { Authorization: 'Bearer ' + code } })).status, 403);
+      assert.equal((await fetch(endpoint + '/protocol?branchId=999&appointmentId=' + visit.appointmentId, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + doctorCode },
+      })).status, 403);
+      assert.equal(calls.length, 0);
+      async function enter(page, access) {
+        await click(page, 'Проверить контрольный визит MyDoc');
+        await page.getByLabel('Код проверки MyDoc').fill(access);
+        await click(page, 'Перечитать журнал MyDoc');
+      }
+      const page = await open(t);
+      await enter(page, 'A'.repeat(43));
+      const input = page.getByLabel('Код проверки MyDoc');
+      await show(page, 'Код проверки не подошёл для этого визита.');
+      assert.equal(calls.length, 0);
+      await input.fill(code);
+      await click(page, 'Перечитать журнал MyDoc');
+      await show(page, 'Мои визиты');
+      await show(page, `Визит №${visit.appointmentId} подтверждён в MyDoc. 12.12.2026, 08:00 (UTC+5).`);
+      assert.deepEqual(calls, [['journal', { id: visit.appointmentId, branch_id: visit.branchId, patient_id: visit.patientId }]]);
+      if (live && process.env.MYDOC_TEST_LIVE_CATALOG_URL) {
+        const liveApi = new URL(process.env.MYDOC_TEST_LIVE_CATALOG_URL);
+        const relay = async (route) => {
+          const url = new URL(route.request().url());
+          const upstream = await fetch(new URL(url.pathname + url.search, liveApi));
+          await route.fulfill({ status: upstream.status, json: await upstream.json() });
+        };
+        const entries = (await (await fetch(new URL('/api/branches', liveApi))).json()).branches;
+        const selectedBranch = entries.find(({ id }) => id === visit.branchId);
+        const root = '/api/branches/' + selectedBranch.id + '/online-services';
+        const services = (await (await fetch(new URL(root, liveApi))).json()).services;
+        const selectedService = services.find(({ id }) => id === visit.serviceId);
+        const staff = (await (await fetch(new URL(root + '/' + visit.serviceId + '/staff', liveApi))).json()).staff;
+        const selectedDoctor = staff.find(({ id }) => id === visit.staffId);
+        await page.route('**/api/branches**', relay);
+        await click(page, 'Посмотреть свободные окна MyDoc');
+        await click(page, selectedBranch.name);
+        await click(page, selectedService.name);
+        await click(page, selectedDoctor.name);
+        await click(page, 'Открыть подтверждённый визит MyDoc');
+      } else {
+        await click(page, new RegExp(`Визит №${visit.appointmentId}`));
+      }
+      await show(page, 'Для этого визита пока нет учебного протокола.');
+      assert.equal(await button(page, 'Заполнить учебный протокол').count(), 0);
+
+      const doctor = await open(t);
+      await enter(doctor, doctorCode);
+      await show(doctor, 'Приёмы врача');
+      await click(doctor, new RegExp(`Визит №${visit.appointmentId}`));
+      await click(doctor, 'Заполнить учебный протокол');
+      await doctor.getByLabel('Заключение', { exact: true }).fill('Контрольный учебный текст');
+      await doctor.route('**/api/booking/test-visit/protocol?*', async (route) => {
+        const saved = await route.fetch();
+        assert.equal(saved.status(), 200);
+        await route.abort('connectionreset');
+      }, { times: 1 });
+      await click(doctor, 'Сохранить учебный протокол');
+      await show(doctor, 'Не удалось связаться с MyDoc. Повторите проверку.');
+      assert.equal(await doctor.getByLabel('Заключение', { exact: true }).inputValue(), 'Контрольный учебный текст');
+      await click(doctor, 'Обновить из журнала MyDoc');
+      await show(doctor, 'Заключение: Контрольный учебный текст');
+      await click(doctor, 'Сохранить учебный протокол');
+      await show(doctor, 'Редактировать учебный протокол');
+      const staleWrite = await fetch(endpoint + '/protocol', { method: 'POST',
+        headers: { Authorization: 'Bearer ' + doctorCode, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: 0, fields: { complaints: '', examination: '',
+          conclusion: 'Устаревшая правка', recommendations: '' } }),
+      });
+      assert.equal(staleWrite.status, 409);
+      assert.deepEqual(await staleWrite.json(), { status: 'protocol_conflict' });
+      store.close();
+      store = openTestVisitProtocols(filename);
+      connect();
+      await click(page, 'Обновить из журнала MyDoc');
+      await show(page, 'Заключение: Контрольный учебный текст');
+      assert.equal(store.read([visit.branchId, visit.appointmentId, visit.patientId]).revision, 1);
+      assert.equal(store.read([999, visit.appointmentId, visit.patientId]).revision, 0);
+      assert.ok(calls.every(([route, , options]) => route === 'journal' && options === undefined));
+    });
 }
 
 async function bookNorth(page, time) {

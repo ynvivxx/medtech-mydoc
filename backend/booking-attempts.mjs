@@ -26,6 +26,9 @@ export function createSqliteBookingAttempts(file) {
       CREATE INDEX IF NOT EXISTS booking_pending_scope
         ON booking_attempts (scope_key, starts_at, ends_at)
         WHERE confirmed = 0 AND cancelled = 0;
+      CREATE TABLE IF NOT EXISTS test_booking_dispatch (
+        quota INTEGER PRIMARY KEY CHECK (quota = 1)
+      ) STRICT;
     `);
   } catch (error) {
     db.close();
@@ -57,9 +60,13 @@ export function createSqliteBookingAttempts(file) {
   const confirm = db.prepare('UPDATE booking_attempts SET confirmed = 1 WHERE attempt_key = ? AND cancelled = 0');
   const cancel = db.prepare('UPDATE booking_attempts SET cancelled = 1 WHERE attempt_key = ?');
   const find = ({ attemptKey, selectionKey }) => select.get(attemptKey, selectionKey, attemptKey);
+  const claimDispatch = db.prepare('INSERT OR IGNORE INTO test_booking_dispatch VALUES (1)');
+  const hasDispatched = db.prepare('SELECT quota FROM test_booking_dispatch WHERE quota = 1');
 
   return {
     find,
+    claimDispatch: () => claimDispatch.run().changes === 1,
+    hasDispatched: () => !!hasDispatched.get(),
     hasPendingInDay: (scopeKey) => Boolean(pendingInDay.get(scopeKey)),
     reserve(selection) {
       const { attemptKey, selectionKey, scopeKey, start, end } = selection;

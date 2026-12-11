@@ -14,6 +14,7 @@ export function AuthScreen({
   onOpenCatalog,
   onOpenOnlineAvailability,
   onOpenShared,
+  onOpenTestVisit,
 }: {
   storageReady: boolean;
   storageError: boolean;
@@ -22,6 +23,7 @@ export function AuthScreen({
   onOpenCatalog: () => void;
   onOpenOnlineAvailability: () => void;
   onOpenShared: () => void;
+  onOpenTestVisit?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   return (
@@ -146,6 +148,9 @@ export function AuthScreen({
             <Ionicons name="sync-outline" size={15} color={CARBON_THEME.textSecondary} />
             <Text style={styles.sharedLinkText}>Совместная проверка по коду</Text>
           </Pressable>
+          {onOpenTestVisit && <Pressable accessibilityRole="button" onPress={onOpenTestVisit} style={styles.sharedLink}>
+            <Text style={styles.sharedLinkText}>Проверить контрольный визит MyDoc</Text>
+          </Pressable>}
         </View>
       </LiquidGlassSurface>
     </ScrollView>

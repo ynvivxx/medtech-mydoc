@@ -5,7 +5,7 @@ const routes = new Map([
 const statusCodes = new Map([['invalid', 400], ['forbidden', 403], ['unavailable', 503]]);
 const visibleStatuses = new Set([
   'invalid', 'forbidden', 'unavailable', 'confirmed', 'unknown', 'cancelled',
-  'pending_review', 'duration_unavailable', 'rejected', 'conflict', 'no_attempt',
+  'pending_review', 'duration_unavailable', 'rejected', 'conflict', 'no_attempt', 'write_limit',
 ]);
 
 // An application must pass createBooking configured with a verified session resolver.

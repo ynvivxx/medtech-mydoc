@@ -23,6 +23,7 @@ import type { Role, RoleTab } from './role-tabs';
 import { ClinicSwitcherSheet, LiquidLightField } from './src/components/ui';
 import type { ClinicId, LabResult, QuickLoginPreset, ServiceCategoryId } from './src/data/clinicalData';
 import { AuthScreen } from './src/screens/AuthScreen';
+import { TestVisit, testVisitEnabled, type TestVisitSession } from './test-visit';
 import { PatientHomeScreen } from './src/screens/PatientHomeScreen';
 import { BookingScreen } from './src/screens/BookingScreen';
 import { MedicalRecordScreen, type MedicalRecordTab } from './src/screens/MedicalRecordScreen';
@@ -32,7 +33,7 @@ import { DoctorPatientsScreen } from './src/screens/DoctorPatientsScreen';
 import { VisitDetailsScreen } from './src/screens/VisitDetailsScreen';
 
 type Route =
-  | { screen: 'auth' | 'shared' | 'patients' | 'profile' | 'catalog' | 'catalog-online' }
+  | { screen: 'auth' | 'shared' | 'test-visit' | 'test-visit-details' | 'patients' | 'profile' | 'catalog' | 'catalog-online' }
   | { screen: 'dashboard'; role: Role; sharedCode?: string }
   | { screen: 'documents'; initialTab?: MedicalRecordTab; selectedLab?: LabResult }
   | { screen: 'visit'; id: string }
@@ -51,6 +52,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
 
   const [localVisits, setLocalVisits] = useState<readonly Visit[]>([]);
   const [shared, setShared] = useState<(DemoSnapshot & { code: string })>();
+  const [testVisitSession, setTestVisitSession] = useState<TestVisitSession>();
   const [storage, setStorage] = useState<'loading' | 'ready' | 'error'>('loading');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
@@ -109,6 +111,9 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
   }
 
   const route = routes[routes.length - 1];
+  useEffect(() => {
+    if (route.screen === 'auth') setTestVisitSession(undefined);
+  }, [route.screen]);
   const dashboard = routes.find((item) => item.screen === 'dashboard');
   const role: Role = dashboard?.role ?? 'patient';
   const sharedCode = dashboard?.sharedCode;
@@ -212,8 +217,15 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
           onOpenCatalog={() => go({ screen: 'catalog' })}
           onOpenOnlineAvailability={() => go({ screen: 'catalog-online' })}
           onOpenShared={() => go({ screen: 'shared' })}
+          onOpenTestVisit={testVisitEnabled ? () => go({ screen: 'test-visit' }) : undefined}
         />
       );
+
+    case 'test-visit':
+    case 'test-visit-details':
+      return <TestVisit key={route.screen} onBack={back} session={testVisitSession}
+        detail={route.screen === 'test-visit-details'} onOpen={setTestVisitSession}
+        onCatalog={() => go({ screen: 'catalog-online' })} onDetails={() => go({ screen: 'test-visit-details' })} />;
 
     case 'shared':
       return (
@@ -451,6 +463,11 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
           service={route.service}
           staff={route.staff}
           bookingSession={bookingSession}
+          testReceipt={testVisitSession?.receipt}
+          testBooking={testVisitSession?.receipt.booking}
+          testBookingCode={testVisitSession?.receipt.booking ? testVisitSession.code : undefined}
+          onOpenTestVisit={() => go({ screen: 'test-visit-details' })}
+          onOpenVisits={() => go({ screen: 'test-visit' })}
           review={route.screen === 'catalog-review' ? route : undefined}
           onBack={back}
           onReview={(day, time) => go({ ...route, screen: 'catalog-review', day, time })}

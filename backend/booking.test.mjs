@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createSqliteBookingAttempts } from './booking-attempts.mjs';
-import { createBooking } from './booking.mjs';
+import { createBooking, journalMatches } from './booking.mjs';
 import { createBookingHttp } from './booking-http.mjs';
 import { createCatalogServer } from './server.mjs';
 
@@ -84,6 +84,22 @@ test('проверяет окно, отправляет один POST и под�
   assert.deepEqual(calls[3].body, { branch_id: 4, master_id: 22, service_ids: '10',
     day: selection.day, time_from: selection.time, country_id: 1, source: 21, cl_id: 303 });
   assert.deepEqual(calls[4].query, { branch_id: '4', patient_id: '303', id: '18' });
+});
+
+test('сверяет дату клиники и секунды в журнале, включая конец суток', () => {
+  const day = Date.parse('2026-12-12T00:00:00+05:00') / 1000;
+  const body = { day: selection.day, time_from: '10:30', branch_id: 4, cl_id: 303, master_id: 22, service_ids: '10' };
+  const local = { ...record, day, timefrom: 37800, timeto: 39600 };
+  assert.equal(journalMatches(local, body, 1800), true);
+  assert.equal(journalMatches({ ...record, day }, body, 1800), true);
+  for (const wrong of [{ day: day - 86400 }, { day: day + 86400 }, { day: undefined },
+    { patient_id: 304 }, { branch_id: 5 }, { master_id: 23 }, { timeto: day + 39600 },
+    { details: [{ service_id: 10, detail_status: 1, duration: 30 }] }]) {
+    assert.equal(journalMatches({ ...local, ...wrong }, body, 1800), false);
+  }
+  assert.equal(journalMatches({ ...local, timefrom: 84600, timeto: 86400 }, { ...body, time_from: '23:30' }, 1800), true);
+  assert.equal(journalMatches({ ...local, timefrom: 84600, timeto: 0 }, { ...body, time_from: '23:30' }, 1800), false);
+  assert.equal(journalMatches({ ...local, timefrom: 0, timeto: 1800 }, { ...body, time_from: '00:00' }, 1800), true);
 });
 
 test('закрытый HTTP-путь подтверждает визит только после журнала и повторяет только чтение', async (t) => {

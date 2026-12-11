@@ -22,16 +22,24 @@ function parseSelection(input) {
 
 const samePatient = (row, body) => row?.branch_id === body.branch_id && row.patient_id === body.cl_id;
 
-function journalMatches(row, body, duration) {
-  const start = Date.parse(body.day + 'T' + body.time_from + ':00+05:00') / 1000;
+export function journalMatches(row, body, duration) {
+  const midnight = Date.parse(body.day + 'T00:00:00+05:00') / 1000;
+  const offset = seconds(body.time_from);
+  const end = offset + duration;
+  const localDay = row?.day === midnight || row?.day === body.day;
+  if (!Number.isFinite(midnight) || offset === null || !id(duration) || end > 86_400 ||
+      (row?.day !== undefined && !localDay)) return false;
+  // The live journal uses seconds within a local day; published examples use Unix seconds.
+  const relative = localDay && row?.timefrom === offset && row?.timeto === end;
+  const absolute = row?.timefrom === midnight + offset && row?.timeto === midnight + end;
   if (!samePatient(row, body) || !id(row.id) || row.master_id !== body.master_id ||
-      row.rec_status !== 1 || row.timefrom !== start || row.timeto !== start + duration ||
+      row.rec_status !== 1 || (!relative && !absolute) ||
       !Array.isArray(row.details)) return false;
   const active = row.details.filter((item) => item?.detail_status === 1);
   return active.length === 1 && String(active[0].service_id) === body.service_ids && active[0].duration === duration;
 }
 
-function completeJournal(result) {
+export function completeJournal(result) {
   return result?.IsSuccess === true && Array.isArray(result.Data) && result.Pagination?.HasMore === false &&
     result.Pagination.TotalCount === result.Data.length;
 }
@@ -69,7 +77,7 @@ export function createBooking(options) {
     if (!selection) return { outcome: { status: 'invalid' } };
     let actor;
     try {
-      actor = await options.authorize(session, selection.branchId);
+      actor = await options.authorize(session, selection.branchId, selection);
     } catch {
       return { outcome: { status: 'unavailable' } };
     }
@@ -155,6 +163,13 @@ export function createBooking(options) {
         return await repeatExisting(selectionContext, reservation.existing) ?? { status: 'pending_review' };
       }
       if (!reservation.reserved) return { status: 'pending_review' };
+      if (options.beforeWrite) {
+        const status = await options.beforeWrite(body, duration).catch(() => 'unavailable');
+        if (status) {
+          attempts.release(attemptKey);
+          return { status };
+        }
+      }
     } catch {
       return { status: 'unavailable' };
     }
