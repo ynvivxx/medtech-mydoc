@@ -146,7 +146,8 @@ export function bookVisit(
 }
 
 export function cancelVisit(visits: readonly Visit[], clinic: Clinic, visitId: string) {
-  return visits.filter((visit) => !(visit.id === visitId && visit.clinicId === clinic.id));
+  const target = visits.find((visit) => visit.id === visitId && visit.clinicId === clinic.id);
+  return target && isUpcomingDemoVisit(target) ? visits.filter((visit) => visit !== target) : visits;
 }
 
 export function rescheduleVisit(
@@ -157,7 +158,7 @@ export function rescheduleVisit(
   newTime: string,
 ) {
   const target = visits.find((visit) => visit.id === visitId && visit.clinicId === clinic.id);
-  if (!target) return visits;
+  if (!target || !isUpcomingDemoVisit(target)) return visits;
   const withoutTarget = visits.filter((visit) => !(visit.id === visitId && visit.clinicId === clinic.id));
   if (!freeSlots(withoutTarget, clinic, newDay).some((slot) => slot === newTime)) return visits;
   return [

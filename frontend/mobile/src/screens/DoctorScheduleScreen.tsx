@@ -17,7 +17,7 @@ import {
 } from '../data/clinicalData';
 import { ClinicSelectorPill, EmptyStateView, LiquidGlassSurface, SmartAvatar, StatusBadge } from '../components/ui';
 import { MEDIA } from '../theme/media';
-import { CARBON_THEME, FONTS, RADIUS, SPACING, TYPOGRAPHY } from '../theme/tokens';
+import { CARBON_THEME, FONTS, SPACING, TYPOGRAPHY } from '../theme/tokens';
 
 export function DoctorScheduleScreen({
   clinic,
@@ -66,7 +66,7 @@ export function DoctorScheduleScreen({
                   Расписание
                 </Text>
                 <Text style={styles.headerSub} numberOfLines={1}>
-                  {doctor.shortName} · {doctor.specialty}
+                  Учебное расписание клиники
                 </Text>
               </View>
             </View>
@@ -179,19 +179,12 @@ export function DoctorScheduleScreen({
 
               <View style={{ flex: 1, marginBottom: 14 }}>
                 {isFreeSlot ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => onOpenVisit(visit.id)}
-                    style={styles.freeSlotCard}
-                  >
+                  <View style={styles.freeSlotCard}>
                     <View style={styles.freeSlotLeft}>
                       <Text style={styles.freeSlotTitle}>Свободное окно</Text>
                       <Text style={styles.freeSlotSub}>30 мин · {visitDoc.cabinet}</Text>
                     </View>
-                    <View style={styles.freeSlotBadge}>
-                      <Text style={styles.freeSlotBtnText}>+ Записать</Text>
-                    </View>
-                  </Pressable>
+                  </View>
                 ) : (
                   <LiquidGlassSurface
                     variant="glass"
@@ -448,16 +441,5 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.caption,
     fontVariant: ['tabular-nums'],
     color: CARBON_THEME.textMuted,
-  },
-  freeSlotBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADIUS.sm,
-    backgroundColor: CARBON_THEME.accentSilverSoft,
-  },
-  freeSlotBtnText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: '600',
-    color: CARBON_THEME.textPrimary,
   },
 });

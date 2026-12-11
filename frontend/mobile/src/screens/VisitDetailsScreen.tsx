@@ -101,6 +101,7 @@ export function VisitDetailsScreen({
           </LiquidGlassSurface>
           <View style={styles.topTitles}>
             <Text style={styles.headerTitle}>Детали приёма</Text>
+            <Text style={styles.mutedText}>Учебный визит</Text>
             <Text style={styles.headerSub}>
               {clinicMeta.name} · {clinicMeta.branch}
             </Text>

@@ -7,7 +7,12 @@ import { Action, Page, ui } from './ui';
 
 const server = process.env.EXPO_PUBLIC_CATALOG_URL?.replace(/\/+$/, '');
 export type DemoSnapshot = { role: Role; visits: Visit[]; clinicIds: Clinic['id'][] };
-type Mutation = { clinicId: string; day: string; time: string; protocolFields?: DemoProtocol; revision?: number };
+type VisitSlot = { clinicId: string; day: string; time: string };
+type Mutation = VisitSlot & (
+  { kind?: 'book'; serviceId?: string; doctorId?: string } |
+  { kind: 'move' | 'cancel'; visitId: string; revision: number } |
+  { kind: 'protocol'; visitId: string; protocolFields: DemoProtocol; revision: number }
+);
 export class DemoProtocolConflict extends Error {}
 
 export async function fetchSharedDemo(code: string, update?: Mutation): Promise<DemoSnapshot> {
@@ -22,7 +27,8 @@ export async function fetchSharedDemo(code: string, update?: Mutation): Promise<
 }
 
 async function requestDemo(code: string, signal: AbortSignal, update?: Mutation): Promise<DemoSnapshot> {
-  const response = await fetch(server + '/api/demo/visits' + (update?.protocolFields === undefined ? '' : '/protocol'), {
+  const operation = update?.kind;
+  const response = await fetch(server + '/api/demo/visits' + (operation && operation !== 'book' ? '/' + operation : ''), {
     method: update ? 'POST' : 'GET',
     headers: { Authorization: 'Bearer ' + code, ...(update ? { 'Content-Type': 'application/json' } : {}) },
     body: update ? JSON.stringify(update) : undefined,

@@ -238,6 +238,7 @@ export function MedicalRecordScreen({
 
         {tab === 'labs' && (
           <View style={styles.list}>
+            <Text style={styles.cardSecondary}>Учебные примеры анализов. Данные из MyDoc не загружаются.</Text>
             {LAB_RESULTS.map((lab) => (
               <LiquidGlassSurface
                 key={lab.id}
@@ -257,7 +258,7 @@ export function MedicalRecordScreen({
                     </Text>
                   </View>
                   <View style={styles.cardRight}>
-                    <StatusBadge label={lab.status} variant="success" />
+                    <StatusBadge label="Пример" variant="info" />
                     <Ionicons name="chevron-forward" size={16} color={LIQUID_THEME.textMuted} />
                   </View>
                 </View>
@@ -292,7 +293,7 @@ export function MedicalRecordScreen({
                         {labModalItem.date} · {labModalItem.doctor}
                       </Text>
                     </View>
-                    <StatusBadge label={labModalItem.status} variant="success" />
+                    <StatusBadge label="Учебный пример" variant="info" />
                   </View>
 
                   <View style={styles.indicatorsCard}>

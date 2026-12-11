@@ -123,7 +123,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
   const visits = activeShared?.visits ?? localVisits;
   const clinicVisits = visitsForClinic(visits, clinic);
 
-  async function syncShared(update?: Parameters<typeof fetchSharedDemo>[1]) {
+  async function syncShared(update?: Parameters<typeof fetchSharedDemo>[1], onSnapshot?: (snapshot: DemoSnapshot) => void) {
     if (!sharedCode || writing.current) return false;
     writing.current = true;
     setSaving(true);
@@ -132,6 +132,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
     try {
       const snapshot = await fetchSharedDemo(sharedCode, update);
       setShared((current) => (current?.code === sharedCode ? { code: sharedCode, ...snapshot } : current));
+      onSnapshot?.(snapshot);
       return true;
     } catch (error) {
       if (update) setSaveError(true);
@@ -224,7 +225,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
             setDoctorId(snapshot.clinicIds.length === 1 && snapshot.clinicIds[0] === 'north' ? 'karimova' : 'ahmetov');
             setClinic(clinics.find((c) => snapshot.clinicIds.includes(c.id)) ?? clinics[0]);
             setRefreshError(false);
-            go({ screen: 'dashboard', role: snapshot.role, sharedCode: code });
+            finishFlow(route, 0, { screen: 'dashboard', role: snapshot.role, sharedCode: code });
           }}
         />
       );
@@ -241,9 +242,12 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
               go({ screen: 'booking', categoryId: opts?.categoryId, doctorId: opts?.doctorId })
             }
             onRescheduleVisit={(visit) => go({ screen: 'booking', rescheduleVisit: visit })}
-            onCancelVisit={(visit) => {
-              if (sharedCode) return;
-              void storeVisits(cancelVisit(visits, clinic, visit.id));
+            onCancelVisit={async (visit) => {
+              if (role !== 'patient' || visit.clinicId !== clinic.id) return false;
+              if (sharedCode) return syncShared({ kind: 'cancel', visitId: visit.id, revision: visit.revision ?? 0,
+                clinicId: clinic.id, day: visit.day, time: visit.time });
+              const next = cancelVisit(visits, clinic, visit.id);
+              return next !== visits && await storeVisits(next);
             }}
             onOpenVisit={(id) => go({ screen: 'visit', id })}
             onOpenRecords={(tab) => go({ screen: 'documents', initialTab: tab })}
@@ -270,7 +274,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
       return (
         <>
           <BookingScreen
-            clinic={clinic}
+            clinic={clinics.find(({ id }) => id === route.rescheduleVisit?.clinicId) ?? clinic}
             visits={visits}
             initialCategoryId={route.categoryId}
             initialDoctorId={route.doctorId}
@@ -286,24 +290,28 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
                 doctorId: docId,
               });
               if (nextVisits === visits) return;
+              let visitId = sharedCode ? undefined : demoVisitId(bookingClinic.id, day, time);
               const saved = sharedCode
-                ? await syncShared({ clinicId: bookingClinic.id, day, time })
+                ? await syncShared({ clinicId: bookingClinic.id, day, time, serviceId, doctorId: docId },
+                  (snapshot) => { visitId = snapshot.visits.find((visit) =>
+                    visit.clinicId === bookingClinic.id && visit.day === day && visit.time === time)?.id; })
                 : await storeVisits(nextVisits);
-              if (saved !== true) return;
-              const visitId = demoVisitId(bookingClinic.id, day, time);
+              if (saved !== true || !visitId) return;
               if (finishFlow(route, routes.indexOf(dashboard), { screen: 'visit', id: visitId })) {
                 setClinic(bookingClinic);
               }
             }}
             onConfirmReschedule={async ({ clinic: bookingClinic, visitId, day, time }) => {
               if (role !== 'patient' || !dashboard) return;
-              const nextVisits = rescheduleVisit(visits, bookingClinic, visitId, day, time);
-              if (nextVisits === visits) return;
+              const source = route.rescheduleVisit;
+              if (!source || source.id !== visitId || source.clinicId !== bookingClinic.id) return;
+              const nextVisits = sharedCode ? visits : rescheduleVisit(visits, bookingClinic, visitId, day, time);
+              if (!sharedCode && nextVisits === visits) { setSaveError(true); return; }
               const saved = sharedCode
-                ? await syncShared({ clinicId: bookingClinic.id, day, time })
+                ? await syncShared({ kind: 'move', clinicId: bookingClinic.id, day, time, visitId, revision: source.revision ?? 0 })
                 : await storeVisits(nextVisits);
               if (saved !== true) return;
-              const newId = demoVisitId(bookingClinic.id, day, time);
+              const newId = sharedCode ? visitId : demoVisitId(bookingClinic.id, day, time);
               finishFlow(route, routes.indexOf(dashboard), { screen: 'visit', id: newId });
             }}
           />
@@ -385,11 +393,13 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
             if (role !== 'doctor') return Promise.resolve(false);
             return sharedCode
               ? syncShared({
+                  kind: 'protocol',
+                  visitId: visit.id,
                   clinicId: clinic.id,
                   day: visit.day,
                   time: visit.time,
                   protocolFields: draft,
-                  revision,
+                  revision: revision ?? 0,
                 })
               : storeVisits(saveProtocol(visits, clinic, visit.id, draft));
           }}

@@ -2,8 +2,9 @@ import { Platform } from 'react-native';
 import { demoVisitStart, isUpcomingDemoVisit } from './demo';
 import type { Clinic, Visit } from './demo';
 import { exportTextFile } from './file-export';
+import { getServiceById } from './src/data/clinicalData';
 
-const title = 'Приём в клинике MyDoc';
+const title = 'Учебное событие';
 const stamp = (date: Date) => date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 const escapeText = (value: string) => value.replace(/\\/g, '\\\\').replace(/[;,]/g, '\\$&').replace(/\r?\n/g, '\\n');
 
@@ -12,7 +13,7 @@ export async function openDemoCalendar(clinic: Clinic, visit: Visit) {
     throw new Error('Missing scheduled visit');
   }
   const start = new Date(demoVisitStart(visit));
-  const end = new Date(start.valueOf() + clinic.durationMinutes * 60_000);
+  const end = new Date(start.valueOf() + getServiceById(visit.serviceId).durationMinutes * 60_000);
   const location = clinic.name;
   if (Platform.OS === 'android') {
     try {

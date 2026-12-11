@@ -31,6 +31,8 @@ let origin;
 let serveCatalog;
 let workspaces;
 let serveDemo;
+let demoDb;
+let demoDir;
 
 const day1 = '2026-12-12';
 const day2 = '2026-12-13';
@@ -87,7 +89,9 @@ function installFixture(overrides = {}) {
 
 before(async () => {
   output = await mkdtemp(join(tmpdir(), 'mydoc-web-test-'));
-  workspaces = openDemoWorkspaces(':memory:', { now: () => demoNow.valueOf() });
+  demoDir = await mkdtemp(join(tmpdir(), 'mydoc-demo-test-'));
+  demoDb = join(demoDir, 'review.sqlite');
+  workspaces = openDemoWorkspaces(demoDb, { now: () => demoNow.valueOf() });
   [serveDemo] = createCatalogServer(null, { workspaces }).listeners('request');
   web = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, origin).pathname);
@@ -125,6 +129,7 @@ after(async () => {
   if (browser) await browser.close();
   if (web) await new Promise((resolve) => web.close(resolve));
   workspaces?.close();
+  if (demoDir) await rm(demoDir, { recursive: true, force: true });
   if (output) await rm(output, { recursive: true, force: true });
 });
 
@@ -172,6 +177,45 @@ async function openCatalog(page) {
   await click(page, branch.name);
 }
 
+const liveCatalog = process.env.MYDOC_TEST_LIVE_CATALOG_URL;
+test('гостевые экраны читают живой каталог', { skip: !liveCatalog }, async (t) => {
+  const api = new URL(liveCatalog);
+  async function read(path) {
+    const response = await fetch(new URL(path, api), { signal: AbortSignal.timeout(15_000) });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const { branches } = await read('/api/branches');
+  assert.ok(branches.length >= 1);
+  const clinic = branches.find((item) => item.id === 2) ?? branches[0];
+  const root = '/api/branches/' + clinic.id + '/online-services';
+  const { services } = await read(root);
+  const onlineService = services.find((item) => item.id === 9413) ?? services[0];
+  assert.ok(onlineService);
+  const { staff: doctors } = await read(root + '/' + onlineService.id + '/staff');
+  assert.ok(doctors.length);
+  const page = await open(t);
+  await page.route('**/api/**', async (route) => {
+    assert.equal(route.request().method(), 'GET');
+    const request = new URL(route.request().url());
+    const response = await fetch(new URL(request.pathname + request.search, api), {
+      signal: AbortSignal.timeout(15_000),
+    });
+    await route.fulfill({ status: response.status, json: await response.json() });
+  });
+  await click(page, 'Найти время приёма');
+  await click(page, clinic.name);
+  await click(page, onlineService.name);
+  const reading = page.waitForResponse((response) => /\/windows(?:\?|$)/.test(response.url()));
+  await click(page, doctors[0].name);
+  const response = await reading;
+  assert.equal(response.status(), 200);
+  const payload = await response.json();
+  assert.ok(Array.isArray(payload.availability.windows));
+  await show(page, 'Свободные окна');
+  assert.equal(await button(page, 'Подтвердить запись').count(), 0);
+});
+
 test('независимые кабинеты обмениваются записью и сохранённым протоколом', async (t) => {
   const codes = workspaces.create();
   const patient = await open(t);
@@ -194,16 +238,23 @@ test('независимые кабинеты обмениваются запи�
   assert.equal(eventFile.suggestedFilename(), 'mydoc-appointment.ics');
   const eventText = await readFile(await eventFile.path(), 'utf8');
   const event = new Map(eventText.split('\r\n').map((line) => line.split(/:(.*)/s).slice(0, 2)));
-  assert.equal(event.get('SUMMARY'), 'Приём в клинике MyDoc');
+  assert.equal(event.get('SUMMARY'), 'Учебное событие');
   assert.equal(event.get('LOCATION'), north);
   assert.equal(event.get('DTSTART'), '20270101T043000Z');
   assert.equal(event.get('DTEND'), '20270101T050000Z');
   await back(patient);
+  await click(patient, 'Перенести');
+  await click(patient, '11:00');
+  await click(patient, 'Далее');
+  await click(patient, 'Подтвердить перенос');
+  await show(patient, 'Детали приёма');
+  await back(patient);
 
   await click(doctor, 'Обновить записи');
-  await button(doctor, /^09:30, Сериков Азамат Нурланович/).waitFor();
+  await button(doctor, /^11:00, Сериков Азамат Нурланович/).waitFor();
+  assert.equal(await button(doctor, /^09:30, Сериков Азамат Нурланович/).count(), 0);
   await screenshot(doctor, 'doctor-schedule');
-  await click(doctor, /^09:30, Сериков Азамат Нурланович/);
+  await click(doctor, /^11:00, Сериков Азамат Нурланович/);
   await click(doctor, 'Заполнить протокол');
   assert.equal(await button(doctor, 'Сохранить протокол').isEnabled(), false);
   await doctor.getByLabel('Жалобы').fill('Умеренная головная боль и слабость.');
@@ -214,7 +265,7 @@ test('независимые кабинеты обмениваются запи�
 
   const otherDoctor = await open(t);
   await openShared(otherDoctor, codes.doctor);
-  await click(otherDoctor, /^09:30, Сериков Азамат Нурланович/);
+  await click(otherDoctor, /^11:00, Сериков Азамат Нурланович/);
   await click(otherDoctor, 'Заполнить протокол');
   await otherDoctor.getByLabel('Заключение').fill('Черновик второго кабинета.');
   await click(doctor, 'Сохранить протокол');
@@ -242,8 +293,9 @@ test('независимые кабинеты обмениваются запи�
   const downloading = patient.waitForEvent('download');
   await click(patient, 'Скачать протокол');
   const download = await downloading;
-  assert.equal(download.suggestedFilename(), 'mydoc-protocol-2027-01-01-0930.txt');
+  assert.equal(download.suggestedFilename(), 'mydoc-protocol-2027-01-01-1100.txt');
   const protocol = await readFile(await download.path(), 'utf8');
+  assert.match(protocol, /Синтетические данные/);
   assert.match(protocol, /Острый ринофарингит лёгкой степени\./);
   assert.match(protocol, /Осмотр: Состояние удовлетворительное/);
 
@@ -252,12 +304,32 @@ test('независимые кабинеты обмениваются запи�
   await click(doctor, 'Сохранить протокол');
   await show(doctor, 'Повторный осмотр через 3 дня.');
 
+  workspaces.close();
+  workspaces = openDemoWorkspaces(demoDb, { now: () => demoNow.valueOf() });
+  [serveDemo] = createCatalogServer(null, { workspaces }).listeners('request');
   await patient.reload();
   await openShared(patient, codes.patient);
   await click(patient, 'Медкарта');
   await click(patient, 'Протоколы');
   await click(patient, /Первичный приём терапевта/);
   await show(patient, 'Повторный осмотр через 3 дня.');
+
+  await patient.reload();
+  await openShared(patient, codes.patient);
+  await bookNorth(patient, '09:30');
+  await back(doctor);
+  await click(doctor, 'Обновить записи');
+  await button(doctor, /^09:30, Сериков Азамат Нурланович/).waitFor();
+  await patient.route('**/api/demo/visits/cancel', (route) => route.abort(), { times: 1 });
+  await click(patient, 'Отменить');
+  await click(patient, 'Отменить приём');
+  await show(patient, /Отмена не подтверждена/);
+  await click(patient, 'Отменить приём');
+  await show(patient, 'Запланируйте учебный приём');
+  await click(doctor, 'Обновить записи');
+  await button(doctor, /^09:30, Сериков Азамат Нурланович/).waitFor({ state: 'hidden' });
+  await button(doctor, /^11:00, Сериков Азамат Нурланович/).waitFor();
+  assert.equal(await button(doctor, /^09:30, Сериков Азамат Нурланович/).count(), 0);
 
   await patient.reload();
   await openShared(patient, workspaces.create().patient);
@@ -276,6 +348,8 @@ test('гость открывает окна напрямую со старта 
     },
   });
   const page = await open(t);
+  assert.equal(await page.getByLabel('Пароль', { exact: true }).count(), 0);
+  assert.equal(await page.getByLabel('Номер телефона', { exact: true }).count(), 0);
   await click(page, 'Найти время приёма');
   await click(page, branch.name);
   await click(page, service.name);
@@ -293,6 +367,20 @@ test('гость открывает окна напрямую со старта 
   assert.equal(calls.some(({ name }) => name === 'services'), false);
   assert.ok(calls.some(({ name }) => name === 'bookingavailability'));
   assert.ok(calls.every(({ method }) => method === 'GET'));
+});
+
+test('профиль показывает недоступные интеграции и переходит в роль по проверенному коду', async (t) => {
+  const page = await open(t);
+  await click(page, 'Азамат Сериков');
+  await click(page, 'Профиль');
+  await show(page, 'Оплата пока недоступна');
+  await show(page, 'Отправка WhatsApp не подключена');
+  assert.equal(await page.getByRole('switch').count(), 0);
+  await click(page, /Совместная проверка/);
+  await page.getByLabel('Код учебного кабинета').fill(workspaces.create().doctor);
+  await click(page, 'Открыть учебный кабинет');
+  await show(page, 'Приёмов пока нет');
+  assert.equal(await button(page, 'Медкарта').count(), 0);
 });
 
 test('обе роли видят один визит, занятые слоты и разграничение прав клиник', async (t) => {
@@ -376,7 +464,7 @@ test('прежний локальный протокол открывается 
   await show(page, 'Раннее заключение терапевта.');
   await page.reload();
   await click(page, 'Азамат Сериков');
-  await show(page, 'Запишитесь на приём онлайн за 30 секунд');
+  await show(page, 'Запланируйте учебный приём');
   await click(page, 'Медкарта');
   await click(page, 'Протоколы');
   await click(page, /Первичный приём терапевта/);

@@ -63,19 +63,13 @@ const DoctorCarouselCard = React.memo(function DoctorCarouselCard({
 
         <View style={styles.slotPill}>
           <Text style={styles.slotPillText} numberOfLines={1}>
-            Ближайший слот: {doc.nearestSlot}
+            Выбрать время
           </Text>
         </View>
       </View>
     </LiquidGlassSurface>
   );
 });
-
-const HEALTH_METRICS = [
-  { label: 'Пульс', value: '72 уд/м', icon: 'heart-outline' as const },
-  { label: 'Давление', value: '120/80', icon: 'pulse-outline' as const },
-  { label: 'Сатурация', value: '98%', icon: 'water-outline' as const },
-];
 
 export function PatientHomeScreen({
   clinic,
@@ -96,7 +90,7 @@ export function PatientHomeScreen({
   onOpenClinicSwitcher: () => void;
   onStartBooking: (opts?: { categoryId?: ServiceCategoryId; doctorId?: string }) => void;
   onRescheduleVisit: (visit: Visit) => void;
-  onCancelVisit: (visit: Visit) => void;
+  onCancelVisit: (visit: Visit) => Promise<boolean | 'conflict'>;
   onOpenVisit: (id: string) => void;
   onOpenRecords: (tab?: 'visits' | 'protocols' | 'labs') => void;
   onOpenLabResult: (lab: LabResult) => void;
@@ -107,6 +101,8 @@ export function PatientHomeScreen({
   const insets = useSafeAreaInsets();
   const [notifVisible, setNotifVisible] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Visit | null>(null);
+  const [cancelPending, setCancelPending] = useState(false);
+  const [cancelError, setCancelError] = useState('');
   const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
 
   const now = Date.now();
@@ -233,7 +229,7 @@ export function PatientHomeScreen({
                     radius={12}
                     accessibilityRole="button"
                     accessibilityLabel="Отменить"
-                    onPress={() => setCancelTarget(nextVisit)}
+                    onPress={() => { setCancelError(''); setCancelTarget(nextVisit); }}
                   >
                     <View style={styles.heroBtnInner}>
                       <Text style={styles.heroLightBtnText}>Отменить</Text>
@@ -252,9 +248,9 @@ export function PatientHomeScreen({
                 style={styles.heroBgImage}
               />
               <View style={styles.heroBadge}>
-                <Text style={styles.heroBadgeText}>Онлайн-запись MyDoc</Text>
+                <Text style={styles.heroBadgeText}>Учебная запись</Text>
               </View>
-              <Text style={styles.heroEmptyTitle}>Запишитесь на приём онлайн за 30 секунд</Text>
+              <Text style={styles.heroEmptyTitle}>Запланируйте учебный приём</Text>
               <Text style={styles.heroEmptySub}>
                 Выберите специалиста и удобное время в {clinicMeta.name}
               </Text>
@@ -275,23 +271,6 @@ export function PatientHomeScreen({
             </View>
           </LiquidGlassSurface>
         )}
-
-        {/* Показатели здоровья (3 плитки в ряд) */}
-        <View style={styles.metricsRow}>
-          {HEALTH_METRICS.map((m) => (
-            <View key={m.label} style={{ flex: 1 }}>
-              <LiquidGlassSurface variant="glass" radius={18}>
-                <View style={styles.metricInner}>
-                  <Ionicons name={m.icon} size={18} color={CARBON_THEME.textPrimary} />
-                  <Text style={styles.metricValue}>{m.value}</Text>
-                  <Text style={styles.metricLabel} numberOfLines={1}>
-                    {m.label}
-                  </Text>
-                </View>
-              </LiquidGlassSurface>
-            </View>
-          ))}
-        </View>
 
         {/* Сетка направлений 2x2 */}
         <View style={styles.section}>
@@ -431,7 +410,7 @@ export function PatientHomeScreen({
                       </Text>
                     </View>
                     <View style={styles.docRight}>
-                      <StatusBadge label={lab.status} variant="success" />
+                        <StatusBadge label="Учебный пример" variant="info" />
                       <Ionicons name="chevron-forward" size={16} color={CARBON_THEME.textMuted} />
                     </View>
                   </Pressable>
@@ -459,7 +438,7 @@ export function PatientHomeScreen({
             <View style={styles.sheetInner}>
               <View style={styles.handle} />
               <View style={styles.sheetHeader}>
-                <Text style={styles.sheetTitle}>Уведомления</Text>
+                  <Text style={styles.sheetTitle}>Примеры уведомлений</Text>
                 <Pressable
                   onPress={() => {
                     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
@@ -494,7 +473,7 @@ export function PatientHomeScreen({
         visible={!!cancelTarget}
         transparent
         animationType="fade"
-        onRequestClose={() => setCancelTarget(null)}
+        onRequestClose={() => { if (!cancelPending) setCancelTarget(null); }}
       >
         <View style={styles.dialogBackdrop}>
           <LiquidGlassSurface variant="glass" radius={22} style={styles.dialogCard}>
@@ -505,9 +484,10 @@ export function PatientHomeScreen({
                   ? `Приём ${formatShortDemoDay(cancelTarget.day)} в ${cancelTarget.time} будет удалён из вашего расписания.`
                   : ''}
               </Text>
+              {!!cancelError && <Text accessibilityRole="alert" style={styles.dialogBody}>{cancelError}</Text>}
               <View style={styles.dialogActions}>
                 <View style={{ flex: 1 }}>
-                  <LiquidGlassSurface variant="glass" radius={12} onPress={() => setCancelTarget(null)}>
+                  <LiquidGlassSurface variant="glass" radius={12} disabled={cancelPending} onPress={() => setCancelTarget(null)}>
                     <View style={styles.dialogBtnInner}>
                       <Text style={styles.dialogBtnText}>Оставить</Text>
                     </View>
@@ -515,13 +495,24 @@ export function PatientHomeScreen({
                 </View>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => {
-                    if (cancelTarget) onCancelVisit(cancelTarget);
-                    setCancelTarget(null);
+                  disabled={cancelPending}
+                  onPress={async () => {
+                    if (!cancelTarget || cancelPending) return;
+                    setCancelPending(true);
+                    setCancelError('');
+                    try {
+                      const result = await onCancelVisit(cancelTarget);
+                      if (result === true) setCancelTarget(null);
+                      else setCancelError(result === 'conflict'
+                        ? 'Визит изменился. Закройте окно и обновите расписание.'
+                        : 'Отмена не подтверждена. Повторите запрос или обновите расписание.');
+                    } finally {
+                      setCancelPending(false);
+                    }
                   }}
                   style={styles.dialogBtnDanger}
                 >
-                  <Text style={styles.dialogBtnDangerText}>Отменить приём</Text>
+                  <Text style={styles.dialogBtnDangerText}>{cancelPending ? 'Отменяем…' : 'Отменить приём'}</Text>
                 </Pressable>
               </View>
             </View>
@@ -690,27 +681,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-  },
-  metricsRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  metricInner: {
-    paddingVertical: 12,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-    gap: 4,
-  },
-  metricValue: {
-    fontFamily: FONTS.bold,
-    fontSize: 14,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-    color: CARBON_THEME.textPrimary,
-  },
-  metricLabel: {
-    ...TYPOGRAPHY.micro,
-    color: CARBON_THEME.textSecondary,
   },
   section: {
     gap: SPACING.md,

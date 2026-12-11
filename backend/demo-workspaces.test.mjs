@@ -55,7 +55,6 @@ test('учебные кабинеты разделяют права и сохр�
     return [res.status, await res.json()];
   }
   const selection = { clinicId: 'north', day: nextDay, time: '09:30' };
-  const id = 'north-2027-01-01-09:30';
   const protocol = { ...selection, protocol: 'Синтетический протокол', revision: 0 };
   const protocolFields = {
     complaints: 'Учебные жалобы', examination: 'Учебный осмотр',
@@ -67,7 +66,11 @@ test('учебные кабинеты разделяют права и сохр�
   assert.equal((await call(patient, '', { clinicId: 'city', time: '09:30' }))[0], 400);
   assert.equal((await call(patient, '', { ...selection, day: '2026-12-31' }))[0], 400);
   assert.equal((await call(patient, '', { ...selection, day: '2027-01-04' }))[0], 400);
-  for (const [, result] of await Promise.all([call(patient, '', selection), call(patient, '', selection)])) {
+  const repeats = await Promise.all([call(patient, '', selection), call(patient, '', selection)]);
+  const id = repeats[0][1].visits[0].id;
+  assert.match(id, /^[0-9a-f-]{36}$/);
+  protocol.visitId = id;
+  for (const [, result] of repeats) {
     assert.deepEqual(result.visits, [{ ...selection, id, revision: 0 }]);
   }
   assert.equal((await call(other.doctor, '/protocol', protocol))[0], 404);
@@ -85,7 +88,7 @@ test('учебные кабинеты разделяют права и сохр�
     role: 'patient', clinicIds: ['north', 'city'],
     visits: [{ ...selection, id, revision: 1, protocol: protocol.protocol }],
   }]);
-  const structured = { ...selection, protocolFields, revision: 1 };
+  const structured = { ...selection, visitId: id, protocolFields, revision: 1 };
   assert.equal((await call(patient, '/protocol', structured))[0], 403);
   assert.equal((await call(other.doctor, '/protocol', structured))[0], 404);
   assert.equal((await call(doctor, '/protocol', { ...structured, protocolFields: { ...protocolFields, conclusion: ' ' } }))[0], 400);
@@ -103,9 +106,39 @@ test('учебные кабинеты разделяют права и сохр�
   assert.equal((await call(patient, '', citySelection))[0], 200);
   assert.equal((await call(doctor, '/protocol', { ...structured, ...citySelection, revision: 0 }))[0], 403);
   assert.equal((await call(patient, '', { ...selection, day: '2027-01-02' }))[0], 200);
-  assert.deepEqual((await call(doctor))[1].visits.map((item) => item.id), [id, 'north-2027-01-02-09:30']);
-  assert.deepEqual((await call(cityDoctor))[1].visits.map((item) => item.id), ['city-2027-01-01-14:00']);
+  const northVisits = (await call(doctor))[1].visits;
+  const movable = northVisits[1];
+  assert.deepEqual(northVisits.map(({ day, time }) => [day, time]), [[nextDay, '09:30'], ['2027-01-02', '09:30']]);
+  assert.deepEqual((await call(cityDoctor))[1].visits.map(({ day, time }) => [day, time]), [[nextDay, '14:00']]);
   assert.deepEqual(await call(other.patient), [200, { role: 'patient', clinicIds: ['north', 'city'], visits: [] }]);
+  const movement = { ...selection, visitId: movable.id, revision: 0 };
+  assert.equal((await call(patient, '/move', movement))[0], 409);
+  assert.equal((await call(doctor, '/move', movement))[0], 403);
+  assert.equal((await call(other.patient, '/move', movement))[0], 404);
+  assert.equal((await call(patient, '/move', { ...movement, ...citySelection }))[0], 404);
+  const destination = { ...movement, time: '11:00' };
+  assert.equal((await call(patient, '/move', destination))[0], 200);
+  assert.equal((await call(patient, '/move', destination))[0], 200);
+  assert.deepEqual((await call(doctor))[1].visits[1], { ...selection, time: '11:00', id: movable.id, revision: 1 });
+  assert.equal((await call(patient, '/cancel', destination))[0], 409);
+  const cancellation = { ...destination, revision: 1 };
+  assert.equal((await call(doctor, '/cancel', cancellation))[0], 403);
+  assert.equal((await call(other.patient, '/cancel', cancellation))[0], 404);
+  assert.equal((await call(patient, '/cancel', { ...selection, visitId: id, revision: 2 }))[0], 409);
+  assert.equal((await call(patient, '/cancel', cancellation))[0], 200);
+  await stop();
+  await start();
+  assert.equal((await call(patient, '/cancel', cancellation))[0], 200);
+  assert.equal((await call(doctor))[1].visits.length, 1);
+  assert.equal((await call(patient, '', { ...selection, time: '11:00', serviceId: 'srv-cardio', doctorId: 'suleimenov' }))[0], 200);
+  assert.equal((await call(patient, '/cancel', cancellation))[0], 200);
+  const rebooked = (await call(doctor))[1].visits[1];
+  assert.notEqual(rebooked.id, movable.id);
+  assert.equal(rebooked.serviceId, 'srv-cardio');
+  assert.equal(rebooked.doctorId, 'suleimenov');
+  assert.equal((await call(doctor, '/protocol', {
+    ...structured, time: '11:00', visitId: movable.id, revision: 0,
+  }))[0], 409);
 });
 
 test('SQLite без поля дня сохраняет ID, дату, версию и заметку старого визита', async (t) => {
@@ -137,6 +170,7 @@ test('SQLite без поля дня сохраняет ID, дату, верси�
   const { visits } = await response.json();
   assert.deepEqual(visits, [
     { id: 'north-09:30', clinicId: 'north', day: '2026-12-10', time: '09:30', revision: 2, protocol: 'Прежний текст.' },
-    { id: 'north-2027-01-01-09:30', clinicId: 'north', day: nextDay, time: '09:30', revision: 0 },
+    { id: visits[1].id, clinicId: 'north', day: nextDay, time: '09:30', revision: 0 },
   ]);
+  assert.match(visits[1].id, /^[0-9a-f-]{36}$/);
 });

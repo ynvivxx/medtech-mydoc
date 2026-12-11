@@ -10,7 +10,7 @@ export async function exportDemoProtocol(clinic: Clinic, visit: Visit) {
   const doctor = visit.doctorId ? getDoctorById(visit.doctorId).fullName : clinic.doctor;
   const filename = 'mydoc-protocol-' + visit.day + '-' + visit.time.replace(':', '') + '.txt';
   const text = [
-    'Медицинский протокол приёма · MyDoc',
+    'Учебный протокол · Синтетические данные',
     clinic.name + ' · ' + clinic.branch,
     formatDemoDay(visit.day) + ', ' + visit.time,
     service + ' · ' + doctor,

@@ -180,7 +180,8 @@ export function BookingScreen({
                       ? 'Дата и время'
                       : 'Подтверждение'}
             </Text>
-            <ClinicSelectorPill clinicName={clinicMeta.name} onPress={onOpenClinicSwitcher} />
+            {rescheduleVisit ? <Text style={styles.cardMeta}>{clinicMeta.name}</Text>
+              : <ClinicSelectorPill clinicName={clinicMeta.name} onPress={onOpenClinicSwitcher} />}
           </View>
 
           {step === 'service' && (
@@ -299,7 +300,7 @@ export function BookingScreen({
                   </View>
                   <View style={styles.docRight}>
                     <StatusBadge label={`★ ${doc.rating}`} variant="warning" />
-                    <Text style={styles.slotHint}>{doc.nearestSlot}</Text>
+                    <Text style={styles.slotHint}>Выбрать время</Text>
                   </View>
                 </View>
               </LiquidGlassSurface>
@@ -468,7 +469,7 @@ export function BookingScreen({
                 <View style={styles.errorBox} accessibilityRole="alert">
                   <Ionicons name="alert-circle-outline" size={16} color={CARBON_THEME.statusDangerText} />
                   <Text style={styles.errorText}>
-                    Не удалось сохранить запись. Попробуйте ещё раз.
+                    Запись не удалось обновить. Повторите запрос или вернитесь и обновите список, если время уже занято.
                   </Text>
                 </View>
               )}

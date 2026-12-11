@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Clinic } from '../../demo';
@@ -10,7 +9,7 @@ import {
   type ClinicId,
 } from '../data/clinicalData';
 import { ClinicSelectorPill, LiquidGlassSurface, SmartAvatar, StatusBadge } from '../components/ui';
-import { FONTS, LIQUID_THEME, RADIUS, SPACING, TYPOGRAPHY } from '../theme/tokens';
+import { FONTS, LIQUID_THEME, SPACING, TYPOGRAPHY } from '../theme/tokens';
 
 export function ProfileScreen({
   role,
@@ -32,11 +31,6 @@ export function ProfileScreen({
   onLogout: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const [paymentMethod, setPaymentMethod] = useState<'Kaspi QR' | 'Карта •••• 4821'>('Kaspi QR');
-  const [paymentSheetVisible, setPaymentSheetVisible] = useState(false);
-  const [whatsappEnabled, setWhatsappEnabled] = useState(true);
-  const [pushEnabled, setPushEnabled] = useState(true);
-
   const clinicMeta = CLINIC_META[clinic.id];
   const doctor = role === 'doctor' ? getDoctorById(doctorId) : undefined;
 
@@ -131,20 +125,15 @@ export function ProfileScreen({
             <Text style={styles.sectionLabel}>Настройки и сервисы</Text>
 
             {role === 'patient' && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setPaymentSheetVisible(true)}
-                style={styles.settingRow}
-              >
+              <View style={styles.settingRow}>
                 <View style={styles.settingIcon}>
                   <Ionicons name="wallet-outline" size={18} color={LIQUID_THEME.accentPrimary} />
                 </View>
                 <View style={styles.settingInfo}>
                   <Text style={styles.rowTitle}>Способ оплаты</Text>
-                  <Text style={styles.rowSub}>{paymentMethod} · Kaspi / WebKassa</Text>
+                  <Text style={styles.rowSub}>Оплата пока недоступна</Text>
                 </View>
-                <Ionicons name="chevron-forward" size={16} color={LIQUID_THEME.textMuted} />
-              </Pressable>
+              </View>
             )}
 
             <View style={[styles.settingRow, role === 'patient' && styles.rowBorder]}>
@@ -153,14 +142,8 @@ export function ProfileScreen({
               </View>
               <View style={styles.settingInfo}>
                 <Text style={styles.rowTitle}>Уведомления в WhatsApp</Text>
-                <Text style={styles.rowSub}>Напоминания о визите и готовности</Text>
+                <Text style={styles.rowSub}>Отправка WhatsApp не подключена</Text>
               </View>
-              <Switch
-                value={whatsappEnabled}
-                onValueChange={setWhatsappEnabled}
-                trackColor={{ false: LIQUID_THEME.bgSurfaceElevated, true: LIQUID_THEME.accentPrimary }}
-                thumbColor={LIQUID_THEME.textPrimary}
-              />
             </View>
 
             <View style={[styles.settingRow, styles.rowBorder]}>
@@ -169,14 +152,8 @@ export function ProfileScreen({
               </View>
               <View style={styles.settingInfo}>
                 <Text style={styles.rowTitle}>Push-уведомления</Text>
-                <Text style={styles.rowSub}>Статус приёмов и протоколов</Text>
+                <Text style={styles.rowSub}>Push-уведомления не подключены</Text>
               </View>
-              <Switch
-                value={pushEnabled}
-                onValueChange={setPushEnabled}
-                trackColor={{ false: LIQUID_THEME.bgSurfaceElevated, true: LIQUID_THEME.accentPrimary }}
-                thumbColor={LIQUID_THEME.textPrimary}
-              />
             </View>
 
             {!sharedMode && (
@@ -207,59 +184,11 @@ export function ProfileScreen({
         >
           <View style={styles.logoutInner}>
             <Ionicons name="log-out-outline" size={18} color={LIQUID_THEME.dangerText} />
-            <Text style={styles.logoutText}>Выйти из аккаунта</Text>
+            <Text style={styles.logoutText}>Закрыть учебный кабинет</Text>
           </View>
         </LiquidGlassSurface>
       </ScrollView>
 
-      {/* Выбор способа оплаты */}
-      <Modal
-        visible={paymentSheetVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setPaymentSheetVisible(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <Pressable style={styles.modalDismiss} onPress={() => setPaymentSheetVisible(false)} />
-          <LiquidGlassSurface
-            variant="glass"
-            radius={28}
-            style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, SPACING.xl) }]}
-          >
-            <View style={styles.sheetInner}>
-              <View style={styles.handle} />
-              <Text style={styles.sheetTitle}>Способ оплаты</Text>
-              {(['Kaspi QR', 'Карта •••• 4821'] as const).map((method) => {
-                const selected = paymentMethod === method;
-                return (
-                  <LiquidGlassSurface
-                    key={method}
-                    variant={selected ? 'accent' : 'glass'}
-                    radius={16}
-                    accessibilityRole="button"
-                    onPress={() => {
-                      setPaymentMethod(method);
-                      setPaymentSheetVisible(false);
-                    }}
-                  >
-                    <View style={styles.paymentInner}>
-                      <Ionicons
-                        name={method === 'Kaspi QR' ? 'qr-code-outline' : 'card-outline'}
-                        size={20}
-                        color={selected ? LIQUID_THEME.bgVoid : LIQUID_THEME.textPrimary}
-                      />
-                      <Text style={[styles.paymentTitle, selected && styles.paymentTitleActive]}>{method}</Text>
-                      {selected && (
-                        <Ionicons name="checkmark-circle" size={20} color={LIQUID_THEME.bgVoid} />
-                      )}
-                    </View>
-                  </LiquidGlassSurface>
-                );
-              })}
-            </View>
-          </LiquidGlassSurface>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -388,45 +317,5 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     color: LIQUID_THEME.dangerText,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(5, 7, 14, 0.72)',
-    justifyContent: 'flex-end',
-  },
-  modalDismiss: {
-    flex: 1,
-  },
-  sheet: {
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
-  },
-  sheetInner: {
-    padding: SPACING.xl,
-    gap: SPACING.md,
-  },
-  handle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: LIQUID_THEME.rimSideSoft,
-    alignSelf: 'center',
-  },
-  sheetTitle: {
-    ...TYPOGRAPHY.sectionTitle,
-    fontSize: 18,
-  },
-  paymentInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.md,
-    padding: 14,
-  },
-  paymentTitle: {
-    flex: 1,
-    ...TYPOGRAPHY.cardTitle,
-  },
-  paymentTitleActive: {
-    color: LIQUID_THEME.bgVoid,
   },
 });
