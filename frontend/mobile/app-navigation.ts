@@ -1,0 +1,125 @@
+import { useEffect, useRef, useState } from 'react';
+import { Alert, BackHandler, Platform } from 'react-native';
+
+const draftWarning = 'Несохранённый протокол. Выйти без сохранения?';
+
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+type WebNavigation<T> = {
+  session: string;
+  frames: T[][];
+  restoring?: number;
+  nextAfterBack?: { depth: number; route: T };
+};
+
+export function useAppNavigation<T>(initialRoute: T) {
+  const [routes, setRoutes] = useState([initialRoute]);
+  const current = useRef(routes);
+  const web = useRef<WebNavigation<T> | null>(null);
+  const dirty = useRef(false);
+
+  function update(next: T[]) {
+    current.current = next;
+    setRoutes(next);
+  }
+
+  function go(route: T) {
+    const next = [...current.current, route];
+    const browser = web.current;
+    if (browser) {
+      const depth = next.length - 1;
+      browser.frames.splice(depth, browser.frames.length, next);
+      // Keep route selections in memory, with only the position in browser history.
+      window.history.pushState({ myDocSession: browser.session, depth }, '');
+    }
+    update(next);
+  }
+
+  function setDraftDirty(value: boolean) {
+    if (dirty.current === value) return;
+    dirty.current = value;
+    if (!web.current) return;
+    if (value) window.addEventListener('beforeunload', warnBeforeUnload);
+    else window.removeEventListener('beforeunload', warnBeforeUnload);
+  }
+
+  function back() {
+    if (current.current.length < 2) return false;
+    if (web.current) {
+      window.history.back();
+    } else if (dirty.current) {
+      Alert.alert('Несохранённый протокол', 'Выйти без сохранения?', [
+        { text: 'Продолжить редактирование', style: 'cancel' },
+        {
+          text: 'Выйти без сохранения', style: 'destructive', onPress: () => {
+            dirty.current = false;
+            update(current.current.slice(0, -1));
+          },
+        },
+      ]);
+    } else {
+      update(current.current.slice(0, -1));
+    }
+    return true;
+  }
+
+  function finishFlow(anchorDepth: number, result: T) {
+    const browser = web.current;
+    if (browser) {
+      if (browser.nextAfterBack) return;
+      browser.nextAfterBack = { depth: anchorDepth, route: result };
+      window.history.go(anchorDepth - (current.current.length - 1));
+    } else {
+      update([...current.current.slice(0, anchorDepth + 1), result]);
+    }
+  }
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', back);
+    if (Platform.OS !== 'web' || typeof window === 'undefined') {
+      return () => subscription.remove();
+    }
+
+    const session = String(Date.now()) + ':' + Math.random();
+    const browser: WebNavigation<T> = { session, frames: [current.current] };
+    web.current = browser;
+    window.history.replaceState({ ...window.history.state, myDocSession: session, depth: 0 }, '');
+
+    function onPop(event: PopStateEvent) {
+      const depth = event.state?.depth;
+      if (event.state?.myDocSession !== session || typeof depth !== 'number') return;
+      const entry = browser.frames[depth];
+      if (!entry) return;
+      if (browser.restoring === depth) {
+        browser.restoring = undefined;
+        return;
+      }
+      if (dirty.current && !window.confirm(draftWarning)) {
+        const currentDepth = current.current.length - 1;
+        browser.restoring = currentDepth;
+        window.history.go(currentDepth - depth);
+        return;
+      }
+      setDraftDirty(false);
+      update(entry);
+      if (browser.nextAfterBack?.depth === depth) {
+        const { route } = browser.nextAfterBack;
+        browser.nextAfterBack = undefined;
+        go(route);
+      }
+    }
+
+    window.addEventListener('popstate', onPop);
+    return () => {
+      subscription.remove();
+      web.current = null;
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('beforeunload', warnBeforeUnload);
+    };
+  }, []);
+
+  return { routes, go, back, finishFlow, setDraftDirty };
+}

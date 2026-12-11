@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { fetch } from 'expo/fetch';
 import { colors, radius, spacing } from './theme';
 import { Action, Page, PageHeader, ui } from './ui';
@@ -8,12 +8,13 @@ export type CatalogBranch = { id: number; name: string };
 type Item = CatalogBranch & { branchId?: unknown };
 type WindowItem = Item & { startSeconds: number; endSeconds: number };
 type Availability = { day: string | null; duration: number | null; dates: string[]; windows: WindowItem[] };
-type Snapshot = { items: Item[]; readAt: number };
-type Failure = 'network' | 'upstream' | 'unavailable' | 'invalid';
+type Pagination = { page: number; totalPages: number; totalCount: number };
+type Snapshot = { items: Item[]; readAt: number; pagination?: Pagination };
+type Failure = 'network' | 'upstream' | 'unavailable' | 'invalid' | 'changed';
 type LoadState =
   | { kind: 'loading'; slow?: boolean }
   | { kind: Failure }
-  | { kind: 'ready'; items: Item[]; availability?: Availability };
+  | { kind: 'ready'; items: Item[]; availability?: Availability; pagination?: Pagination };
 
 const serverUrl = process.env.EXPO_PUBLIC_CATALOG_URL?.replace(/\/+$/, '');
 
@@ -32,6 +33,15 @@ function isNamedItem(value: unknown): value is Item {
   const item = value as Record<string, unknown>;
   return typeof item.id === 'number' && Number.isSafeInteger(item.id) && item.id > 0 &&
     typeof item.name === 'string' && item.name.trim().length > 0;
+}
+
+function readPagination(value: unknown, page: number): Pagination | null {
+  if (!value || typeof value !== 'object') return null;
+  const { page: reportedPage, totalPages, totalCount } = value as Record<string, unknown>;
+  if (reportedPage !== page || typeof totalPages !== 'number' || !Number.isSafeInteger(totalPages) ||
+      typeof totalCount !== 'number' || !Number.isSafeInteger(totalCount) || totalCount < 0 ||
+      (totalPages < page && !(page === 1 && totalPages === 0 && totalCount === 0))) return null;
+  return { page, totalPages, totalCount };
 }
 
 function availabilityItems(value: unknown, branchId?: number, serviceId?: number, staffId?: number): LoadState | null {
@@ -62,10 +72,30 @@ function availabilityItems(value: unknown, branchId?: number, serviceId?: number
 function useCatalog(
   path: string, field: 'branches' | 'services' | 'staff' | 'availability',
   branchId?: number, reusePrevious = true, serviceId?: number, staffId?: number,
+  paged = false,
 ) {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
-  const [attempt, setAttempt] = useState(0);
+  const [request, setRequest] = useState({ page: 1, attempt: 0 });
   const [previous, setPrevious] = useState(() => reusePrevious ? lastCatalog(path) : undefined);
+  const progress = useRef<Snapshot | undefined>(undefined);
+
+  useEffect(() => {
+    if (!previous) return;
+    const expiresAt = previous.readAt + snapshotLifetime;
+    function expire() {
+      if (Date.now() < expiresAt) return;
+      if (snapshots.get(path) === previous) snapshots.delete(path);
+      setPrevious((current) => current === previous ? undefined : current);
+    }
+    const timer = setTimeout(expire, Math.max(0, expiresAt - Date.now()));
+    const subscription = AppState.addEventListener('change', (status) => {
+      if (status === 'active') expire();
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
+  }, [path, previous]);
 
   useEffect(() => {
     if (!serverUrl) return;
@@ -79,15 +109,24 @@ function useCatalog(
     const publish = (next: LoadState) => {
       if (active && !controller.signal.aborted) setState(next);
     };
+    const clearProgress = () => {
+      progress.current = undefined;
+      snapshots.delete(path);
+      setPrevious(undefined);
+    };
 
     async function load() {
       try {
-        const response = await fetch(serverUrl + path, { signal: controller.signal });
+        const url = serverUrl + path + (paged ? '?page=' + request.page : '');
+        const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) {
-          if ([401, 403, 404].includes(response.status) && active && !controller.signal.aborted) {
-            snapshots.delete(path);
-            setPrevious(undefined);
+          if (!active || controller.signal.aborted) return;
+          if ([401, 403, 404].includes(response.status)) {
+            clearProgress();
             publish({ kind: 'unavailable' });
+          } else if (paged && response.status === 409) {
+            clearProgress();
+            publish({ kind: 'changed' });
           } else {
             publish({ kind: 'upstream' });
           }
@@ -106,12 +145,32 @@ function useCatalog(
           return;
         }
         if (active && !controller.signal.aborted) {
+          const savedPage = request.page > 1 ? progress.current : undefined;
+          const pagination = paged ? readPagination(payload?.pagination, request.page) : null;
+          const combined = savedPage ? [...savedPage.items, ...items] : items;
+          const unique = new Set(combined.map(({ id }) => id));
+          const missingPagination = paged && !pagination &&
+            (request.page > 1 || payload?.pagination !== undefined);
+          const prior = savedPage?.pagination;
+          const changedPagination = pagination && request.page > 1 &&
+            (!prior || prior.page + 1 !== request.page ||
+              prior.totalCount !== pagination.totalCount || prior.totalPages !== pagination.totalPages);
+          const wrongCount = pagination && (pagination.page < pagination.totalPages
+            ? items.length === 0 || combined.length >= pagination.totalCount
+            : combined.length !== pagination.totalCount);
+          if (unique.size !== combined.length || missingPagination || changedPagination || wrongCount) {
+            clearProgress();
+            publish({ kind: 'invalid' });
+            return;
+          }
+          const result = { items: combined, pagination: pagination ?? undefined };
+          const snapshot = { ...result, readAt: savedPage?.readAt ?? Date.now() };
+          progress.current = snapshot;
           if (reusePrevious) {
-            const snapshot = { items, readAt: Date.now() };
             snapshots.set(path, snapshot);
             setPrevious(snapshot);
           }
-          publish({ kind: 'ready', items });
+          publish({ kind: 'ready', ...result });
         }
       } catch {
         publish({ kind: 'network' });
@@ -127,17 +186,28 @@ function useCatalog(
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [path, field, branchId, reusePrevious, serviceId, staffId, attempt]);
+  }, [path, field, branchId, reusePrevious, serviceId, staffId, request, paged]);
+
+  const pagination = state.kind === 'ready' ? state.pagination : undefined;
+  const nextPage = pagination && pagination.page < pagination.totalPages ? pagination.page + 1 : undefined;
+  const retry = useCallback(() => {
+    setPrevious(reusePrevious ? lastCatalog(path) : undefined);
+    setState({ kind: 'loading' });
+    setRequest(({ attempt }) => ({ page: 1, attempt: attempt + 1 }));
+  }, [path, reusePrevious]);
 
   return {
     state,
     displayed: state.kind === 'ready' ? state.items : previous?.items ?? [],
+    totalCount: state.kind === 'ready' ? state.pagination?.totalCount : previous?.pagination?.totalCount,
     previousReadAt: state.kind !== 'ready' && previous?.items.length ? previous.readAt : undefined,
-    retry: () => {
-      setPrevious(reusePrevious ? lastCatalog(path) : undefined);
-      setState({ kind: 'loading' });
-      setAttempt((value) => value + 1);
-    },
+    loadNext: nextPage
+      ? () => {
+        setState({ kind: 'loading' });
+        setRequest(({ attempt }) => ({ page: nextPage, attempt }));
+      }
+      : undefined,
+    retry,
   };
 }
 
@@ -146,6 +216,7 @@ const problems = {
   upstream: ['MyDoc не ответил на запрос каталога', 'Попробуйте загрузить данные ещё раз.'],
   unavailable: ['Выбор больше недоступен', 'Вернитесь к предыдущему списку и обновите его.'],
   invalid: ['MyDoc вернул некорректный каталог', 'Попробуйте загрузить данные ещё раз.'],
+  changed: ['Каталог изменился во время загрузки', 'Загрузите список заново.'],
 } as const;
 
 function CachedLabel({ readAt }: { readAt: number }) {
@@ -224,7 +295,9 @@ export function CatalogServices({ branch, online = false, onBack, onOnline, onSe
   onService: (service: CatalogBranch) => void;
 }) {
   const resource = online ? 'online-services' : 'services';
-  const { state, displayed, previousReadAt, retry } = useCatalog('/api/branches/' + branch.id + '/' + resource, 'services', branch.id, !online);
+  const { state, displayed, totalCount, previousReadAt, retry, loadNext } = useCatalog(
+    '/api/branches/' + branch.id + '/' + resource, 'services', branch.id, !online, undefined, undefined, !online,
+  );
   return (
     <FlatList
       style={ui.screen}
@@ -239,7 +312,9 @@ export function CatalogServices({ branch, online = false, onBack, onOnline, onSe
             : 'Общий справочник услуг филиала.'}</Text>
           {!online && state.kind === 'ready' && displayed.length > 0 &&
             <Action label="Проверить онлайн-доступность" variant="secondary" onPress={onOnline} />}
-          {displayed.length > 0 && <Text style={ui.caption}>Всего услуг: {displayed.length}</Text>}
+          {displayed.length > 0 && <Text style={ui.caption}>Всего услуг: {totalCount ?? displayed.length}</Text>}
+          {totalCount !== undefined && displayed.length > 0 &&
+            <Text style={ui.muted}>Показано {displayed.length} из {totalCount}</Text>}
           <CatalogStatus state={state} retry={retry} previousReadAt={previousReadAt}
             empty={online ? "MyDoc не вернул доступных онлайн-услуг для этого филиала." : "В этом филиале нет услуг в каталоге."} />
         </View>
@@ -251,6 +326,9 @@ export function CatalogServices({ branch, online = false, onBack, onOnline, onSe
           <Text style={ui.body}>{item.name}</Text>
         </View>
       )}
+      ListFooterComponent={loadNext ? (
+        <View style={styles.footer}><Action label="Загрузить ещё услуги" onPress={loadNext} /></View>
+      ) : undefined}
     />
   );
 }
@@ -291,47 +369,71 @@ export function CatalogStaff({ branch, service, onBack, onStaff }: {
 }
 
 type WindowSelection = { branch: CatalogBranch; service: CatalogBranch; staff: CatalogBranch };
+type ReviewSelection = { day: string; time: string };
 
 function timeFits(availability: Availability | undefined, time: string) {
   if (!availability?.duration || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return false;
+  const { duration, windows } = availability;
   const [hours, minutes] = time.split(':').map(Number);
   const start = hours * 3600 + minutes * 60;
-  return availability.windows.some(({ startSeconds, endSeconds }) =>
-    start >= startSeconds && start + availability.duration! <= endSeconds);
+  return windows.some(({ startSeconds, endSeconds }) => start >= startSeconds && start + duration <= endSeconds);
 }
 
-export function CatalogWindows({ onBack, ...selection }: WindowSelection & { onBack: () => void }) {
+export function CatalogWindows({ onBack, onReview, review, ...selection }: WindowSelection & {
+  onBack: () => void;
+  onReview: (day: string, time: string) => void;
+  review?: ReviewSelection;
+}) {
   const [date, setDate] = useState<string>();
-  return <WindowsForDay key={date ?? 'first'} {...selection} date={date} onDate={setDate} onBack={onBack} />;
+  const [knownDates, setKnownDates] = useState<string[]>([]);
+  return <WindowsForDay key={date ?? 'first'} {...selection} date={date} knownDates={knownDates}
+    onDates={setKnownDates} onDate={setDate} review={review} onReview={onReview} onBack={onBack} />;
 }
 
-function WindowsForDay({ branch, service, staff, date, onDate, onBack }: WindowSelection & {
+function WindowsForDay({ branch, service, staff, date, knownDates, onDates, onDate, onBack, onReview, review }: WindowSelection & {
   date?: string;
+  knownDates: string[];
+  onDates: (dates: string[]) => void;
   onDate: (date: string) => void;
   onBack: () => void;
+  onReview: (day: string, time: string) => void;
+  review?: ReviewSelection;
 }) {
-  const [time, setTime] = useState('');
-  const [draft, setDraft] = useState<{ day: string; time: string }>();
+  const [time, setTime] = useState(review?.time ?? '');
+  const wasReviewing = useRef(false);
   const windowPath = servicePath(branch, service) + '/' + staff.id + '/windows';
-  const { state, displayed, retry } = useCatalog(windowPath + (date ? '?date=' + date : ''),
+  const { state: loadedState, displayed, retry } = useCatalog(windowPath + (date ? '?date=' + date : ''),
     'availability', branch.id, false, service.id, staff.id);
+  const state = !review && wasReviewing.current ? { kind: 'loading' } as const : loadedState;
   const availability = state.kind === 'ready' ? state.availability : undefined;
 
-  if (draft) return <BookingReview branch={branch} service={service} staff={staff} path={windowPath}
-    day={draft.day} time={draft.time} onBack={() => setDraft(undefined)} />;
+  useEffect(() => {
+    if (!review && wasReviewing.current) retry();
+    wasReviewing.current = !!review;
+  }, [review, retry]);
 
+  useEffect(() => {
+    if (availability?.dates.length) onDates(availability.dates);
+  }, [availability, onDates]);
+
+  if (review) return <BookingReview branch={branch} service={service} staff={staff} path={windowPath}
+    day={review.day} time={review.time} onBack={onBack} />;
+
+  const currentDay = date ?? availability?.day;
+  const listedDates = availability?.dates.length ? availability.dates : knownDates;
+  const choices = currentDay && !listedDates.includes(currentDay) ? [...listedDates, currentDay].sort() : listedDates;
   return (
     <Page title="Свободные окна" subtitle={branch.name + ' · ' + service.name} badge="Данные MyDoc" onBack={onBack}>
       <Text style={ui.heading}>{staff.name}</Text>
-      {!!availability?.dates.length && (
+      {choices.length > 0 && (
         <View style={ui.row}>
-          {availability.dates.map((day) => <Action key={day} label={day.split('-').reverse().join('.')}
-            selected={day === availability.day} onPress={() => { if (day !== availability.day) onDate(day); }} />)}
+          {choices.map((day) => <Action key={day} label={day.split('-').reverse().join('.')}
+            selected={day === currentDay} onPress={() => { if (day !== currentDay) onDate(day); }} />)}
         </View>
       )}
       {availability?.day && <Text style={ui.body}>{availability.day.split('-').reverse().join('.')} · время клиники (UTC+5)</Text>}
       <CatalogStatus state={state} retry={retry} empty="MyDoc не вернул свободных окон для этого врача и услуги." />
-      {displayed.length > 0 && (
+      {availability && displayed.length > 0 && (
         <View style={styles.group}>
           {displayed.map((item, index) => (
             <View key={item.id} style={[styles.service, index > 0 && styles.separator]}>
@@ -350,7 +452,7 @@ function WindowsForDay({ branch, service, staff, date, onDate, onBack }: WindowS
           {!!time && !timeFits(availability, time) &&
             <Text style={ui.muted}>Введите время в формате ЧЧ:ММ. Весь приём должен помещаться в одно окно.</Text>}
           <Action label="Проверить выбранное время" variant="primary" disabled={!timeFits(availability, time)} onPress={() => {
-            if (availability.day && timeFits(availability, time)) setDraft({ day: availability.day, time });
+            if (availability.day && timeFits(availability, time)) onReview(availability.day, time);
           }} />
         </>
       ) : <Text style={ui.muted}>MyDoc не вернул длительность приёма. Проверка времени недоступна.</Text>)}
@@ -384,6 +486,7 @@ function BookingReview({ branch, service, staff, path, day, time, onBack }: Wind
 const styles = StyleSheet.create({
   list: { gap: 0 },
   header: { gap: spacing.base, paddingBottom: spacing.lg },
+  footer: { paddingTop: spacing.base },
   group: { backgroundColor: colors.surface, borderRadius: radius.md, borderCurve: 'continuous', overflow: 'hidden' },
   branch: {
     minHeight: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.base,

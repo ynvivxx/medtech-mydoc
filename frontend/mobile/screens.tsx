@@ -3,47 +3,59 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { clinics, demoDay, demoPatient } from './demo';
 import type { Clinic, Visit } from './demo';
 import { colors, radius, spacing } from './theme';
-import { Action, LinkCard, Page, ui } from './ui';
+import { Action, Icon, LinkCard, Page, Symbol, ui } from './ui';
 
 export type Role = 'patient' | 'doctor';
 
 export function DemoRoles({ onRole, onBack }: { onRole: (role: Role) => void; onBack: () => void }) {
   return (
-    <Page title="Учебные кабинеты" subtitle="Выберите роль для учебного сценария." onBack={onBack}>
-      <LinkCard title="Я пациент" description="Записаться к врачу и посмотреть свои визиты" onPress={() => onRole('patient')} />
-      <LinkCard title="Я врач" description="Открыть расписание и заполнить протокол приёма" onPress={() => onRole('doctor')} />
-      <Text style={ui.muted}>Данные вымышлены. Учебные записи и протоколы хранятся до перезапуска и не передаются в MyDoc.</Text>
+    <Page title="Учебные кабинеты" onBack={onBack}>
+      <LinkCard title="Я пациент" description="Запись на приём и просмотр визитов" icon="person-outline" onPress={() => onRole('patient')} />
+      <LinkCard title="Я врач" description="Расписание приёмов и заполнение протоколов" icon="medkit-outline" onPress={() => onRole('doctor')} />
+      <Text style={ui.muted}>Дата учебного сценария: {demoDay}. Вымышленные записи и протоколы доступны до перезапуска приложения.</Text>
     </Page>
   );
 }
 
-export function DoctorHome({ clinic, count, onBack, onClinic, onList }: {
+export function DoctorHome({ clinic, visits, onBack, onClinic, onOpen }: {
   clinic: Clinic;
-  count: number;
+  visits: readonly Visit[];
   onBack: () => void;
   onClinic: () => void;
-  onList: () => void;
+  onOpen: (id: string) => void;
 }) {
   return (
-    <Page title="Кабинет врача" subtitle={clinic.name + ' · ' + clinic.branch} onBack={onBack}>
-      <Action label="Открыть расписание" variant="primary" onPress={onList} />
-      <View style={ui.card}>
-        <Text style={ui.heading}>{demoDay}</Text>
-        <Text style={ui.muted}>{count ? 'В расписании есть записи' : 'В расписании пока нет записей'}</Text>
+    <Page title="Расписание врача" onBack={onBack}>
+      <LinkCard title={clinic.name} description={clinic.branch} icon="business-outline" onPress={onClinic} />
+      <View style={demoUi.dateBar}>
+        <Icon name="calendar-outline" />
+        <View style={ui.linkText}>
+          <Text accessibilityRole="header" style={ui.heading}>{demoDay}</Text>
+          <Text style={ui.muted}>{clinic.doctor}</Text>
+        </View>
       </View>
-      <Action label="Сменить клинику" variant="subtle" onPress={onClinic} />
+      {visits.length ? <AppointmentRows visits={visits} clinic={clinic} doctor onOpen={onOpen} /> : (
+        <View style={ui.card}>
+          <Symbol name="time-outline" />
+          <Text style={ui.heading}>Приёмов пока нет</Text>
+          <Text style={ui.muted}>Здесь появятся учебные приёмы этой клиники.</Text>
+        </View>
+      )}
     </Page>
   );
 }
 
-export function ClinicPicker({ onSelect, onBack }: {
+export function ClinicPicker({ onSelect, onBack, booking = false }: {
   onSelect: (clinic: Clinic) => void;
   onBack: () => void;
+  booking?: boolean;
 }) {
   return (
     <Page title="Выберите клинику" onBack={onBack}>
+      {booking && <BookingProgress step={1} />}
       {clinics.map((clinic) => (
-        <LinkCard key={clinic.id} title={clinic.name} description={clinic.branch} onPress={() => onSelect(clinic)} />
+        <LinkCard key={clinic.id} title={clinic.name} description={clinic.branch}
+          icon="business-outline" onPress={() => onSelect(clinic)} />
       ))}
     </Page>
   );
@@ -59,6 +71,21 @@ const bookingTitles: Record<DemoBookingStep, string> = {
   review: 'Проверьте запись',
 };
 
+const bookingSteps: Record<DemoBookingStep, number> = { service: 2, doctor: 3, date: 4, time: 5, review: 6 };
+
+function BookingProgress({ step }: { step: number }) {
+  return (
+    <View style={ui.intro}>
+      <Text style={ui.caption}>Шаг {step} из 6</Text>
+      <View style={demoUi.progress}>
+        {Array.from({ length: 6 }, (_, index) => (
+          <View key={index} style={[demoUi.segment, index < step && demoUi.segmentComplete]} />
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export function Booking({ clinic, slots, step, time, onNext, onTime, onBook, onBack }: {
   clinic: Clinic;
   slots: readonly string[];
@@ -73,17 +100,18 @@ export function Booking({ clinic, slots, step, time, onNext, onTime, onBook, onB
 
   return (
     <Page title={bookingTitles[step]} subtitle={clinic.name + ' · ' + clinic.branch} onBack={onBack}>
-      {step === 'service' && <Action label={clinic.service} variant="primary" onPress={onNext} />}
+      <BookingProgress step={bookingSteps[step]} />
+      {step === 'service' && <Action label={clinic.service} icon="medical-outline" variant="primary" onPress={onNext} />}
       {step === 'doctor' && (
         <>
           <Text style={ui.body}>{clinic.service}</Text>
-          <Action label={clinic.doctor} variant="primary" onPress={onNext} />
+          <Action label={clinic.doctor} icon="person-outline" variant="primary" onPress={onNext} />
         </>
       )}
       {step === 'date' && (
         <>
           <Text style={ui.body}>{clinic.service} · {clinic.doctor}</Text>
-          <Action label={demoDay} variant="primary" onPress={onNext} />
+          <Action label={demoDay} icon="calendar-outline" variant="primary" onPress={onNext} />
         </>
       )}
       {step === 'time' && (
@@ -91,18 +119,21 @@ export function Booking({ clinic, slots, step, time, onNext, onTime, onBook, onB
           <Text style={ui.body}>{demoDay} · {clinic.doctor}</Text>
           {slots.length === 0 && <Text style={ui.muted}>На этот день свободных учебных окон нет.</Text>}
           <View style={ui.row}>
-            {slots.map((slot) => <Action key={slot} label={slot} onPress={() => onTime(slot)} />)}
+            {slots.map((slot) => <Action key={slot} label={slot} icon="time-outline" onPress={() => onTime(slot)} />)}
           </View>
         </>
       )}
       {step === 'review' && (
         <>
           <View style={ui.card}>
-            <Text accessibilityRole="header" style={ui.heading}>{demoDay}, {time}</Text>
+            <View style={ui.inline}>
+              <Icon name="calendar-outline" />
+              <Text accessibilityRole="header" style={ui.heading}>{demoDay}, {time}</Text>
+            </View>
             <Text style={ui.body}>{clinic.service}</Text>
             <Text style={ui.muted}>{clinic.doctor}</Text>
           </View>
-          {canBook ? <Action label="Подтвердить учебную запись" variant="primary" onPress={() => onBook(time)} /> :
+          {canBook ? <Action label="Подтвердить учебную запись" icon="checkmark" variant="primary" onPress={() => onBook(time)} /> :
             <Text style={ui.muted}>Время уже занято. Вернитесь и выберите другое.</Text>}
           <Text style={ui.muted}>Запись сохранится в этом запуске приложения.</Text>
         </>
@@ -111,8 +142,7 @@ export function Booking({ clinic, slots, step, time, onNext, onTime, onBook, onB
   );
 }
 
-export function VisitList({ role, clinic, visits, onOpen, onBook, onClinic, onBack }: {
-  role: Role;
+export function VisitList({ clinic, visits, onOpen, onBook, onClinic, onBack }: {
   clinic: Clinic;
   visits: readonly Visit[];
   onOpen: (id: string) => void;
@@ -120,43 +150,71 @@ export function VisitList({ role, clinic, visits, onOpen, onBook, onClinic, onBa
   onClinic: () => void;
   onBack: () => void;
 }) {
-  const patient = role === 'patient';
-  const scheduled = [...visits].sort((a, b) => a.time.localeCompare(b.time));
   return (
-    <Page title={patient ? 'Мои визиты' : 'Расписание'} subtitle={clinic.name + ' · ' + clinic.branch} onBack={onBack}>
-      {!patient && <Text accessibilityRole="header" style={ui.heading}>{demoDay} · {clinic.doctor}</Text>}
+    <Page title="Мои визиты" onBack={onBack}>
+      <LinkCard title={clinic.name} description={clinic.branch} icon="business-outline" onPress={onClinic} />
       {visits.length === 0 ? (
         <View style={ui.card}>
+          <Symbol name="calendar-outline" />
           <Text style={ui.heading}>Пока нет записей</Text>
-          <Text style={ui.muted}>{patient ? 'После записи визит появится здесь.' : 'Здесь появятся учебные записи пациентов в этой клинике.'}</Text>
-          {patient && <Action label="Записаться на учебный приём" variant="primary" onPress={onBook} />}
+          <Text style={ui.muted}>После записи визит появится здесь.</Text>
+          <Action label="Записаться на учебный приём" icon="add" variant="primary" onPress={onBook} />
         </View>
       ) : (
-        <View style={demoUi.group}>
-          {scheduled.map((visit, index) => (
-            <Pressable key={visit.id} accessibilityRole="button"
-              accessibilityLabel={patient ? demoDay + ', ' + visit.time : visit.time + ' · ' + demoPatient}
-              onPress={() => onOpen(visit.id)}
-              style={({ pressed }) => [demoUi.row, index > 0 && demoUi.separator, pressed && ui.rowPressed]}>
-              <Text style={ui.heading}>{visit.time}</Text>
-              <Text style={ui.body}>{patient ? clinic.service : demoPatient}</Text>
-              <Text style={ui.muted}>{visit.protocol ? 'Протокол заполнен' : 'Протокол ожидается'}</Text>
-            </Pressable>
-          ))}
-        </View>
+        <>
+          <Text accessibilityRole="header" style={ui.heading}>{demoDay}</Text>
+          <AppointmentRows visits={visits} clinic={clinic} onOpen={onOpen} />
+        </>
       )}
-      <Action label="Сменить клинику" variant="subtle" onPress={onClinic} />
     </Page>
   );
 }
 
-export function VisitDetails({ role, clinic, visit, history, onSave, onBack }: {
+function protocolStatus(visit: Visit) {
+  return visit.protocol ? 'Протокол заполнен' : 'Протокол ожидается';
+}
+
+function ProtocolStatus({ visit }: { visit: Visit }) {
+  return (
+    <Text style={[demoUi.status, !visit.protocol && demoUi.waiting]}>{protocolStatus(visit)}</Text>
+  );
+}
+
+function AppointmentRows({ clinic, visits, doctor = false, onOpen }: {
+  clinic: Clinic;
+  visits: readonly Visit[];
+  doctor?: boolean;
+  onOpen: (id: string) => void;
+}) {
+  const scheduled = [...visits].sort((a, b) => a.time.localeCompare(b.time));
+  return (
+    <View style={demoUi.group}>
+      {scheduled.map((visit, index) => (
+        <Pressable key={visit.id} accessibilityRole="button"
+          accessibilityLabel={[visit.time, doctor ? demoPatient : demoDay, clinic.service, protocolStatus(visit)].join(', ')}
+          onPress={() => onOpen(visit.id)}
+          style={({ pressed }) => [demoUi.row, index > 0 && demoUi.separator, pressed && ui.rowPressed]}>
+          <View style={demoUi.time}><Text style={demoUi.timeText}>{visit.time}</Text></View>
+          <View style={ui.linkText}>
+            <Text style={demoUi.rowTitle}>{doctor ? demoPatient : clinic.service}</Text>
+            <Text style={ui.muted}>{doctor ? clinic.service : clinic.doctor}</Text>
+            <ProtocolStatus visit={visit} />
+          </View>
+          <Icon name="chevron-forward" size={16} color={colors.muted} />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+export function VisitDetails({ role, clinic, visit, history, onSave, onBack, onDraftDirty }: {
   role: Role;
   clinic: Clinic;
   visit: Visit;
   history: readonly Visit[];
   onSave: (draft: string) => void;
   onBack: () => void;
+  onDraftDirty: (dirty: boolean) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -164,9 +222,12 @@ export function VisitDetails({ role, clinic, visit, history, onSave, onBack }: {
   return (
     <Page title="Детали визита" subtitle={clinic.name + ' · ' + clinic.branch} onBack={onBack}>
       <View style={ui.card}>
-        <Text style={ui.heading}>{demoDay}, {visit.time}</Text>
+        <View style={ui.inline}>
+          <Icon name="calendar-outline" />
+          <Text style={ui.heading}>{demoDay}, {visit.time}</Text>
+        </View>
         <Text style={ui.body}>{clinic.service} · {clinic.doctor}</Text>
-
+        <ProtocolStatus visit={visit} />
         <Text style={ui.muted}>Учебная запись {visit.id}</Text>
       </View>
       {doctor && (
@@ -183,14 +244,22 @@ export function VisitDetails({ role, clinic, visit, history, onSave, onBack }: {
         <Text accessibilityRole="header" style={ui.heading}>Учебный протокол</Text>
         {editing ? (
           <>
-            <TextInput accessibilityLabel="Текст учебного протокола" multiline value={draft} onChangeText={setDraft}
-              placeholder="Введите учебную заметку" placeholderTextColor={colors.muted} style={ui.input} />
+            <Text style={ui.body}>Текст протокола</Text>
+            <TextInput accessibilityLabel="Текст учебного протокола" multiline value={draft} onChangeText={(text) => {
+              setDraft(text);
+              onDraftDirty(text.trim() !== (visit.protocol ?? ''));
+            }}
+              placeholder="Введите учебную заметку" placeholderTextColor={colors.muted} style={[ui.input, ui.multiline]} />
             <Action label="Сохранить протокол" variant="primary" disabled={!draft.trim()} onPress={() => {
               if (!draft.trim()) return;
               onSave(draft);
+              onDraftDirty(false);
               setEditing(false);
             }} />
-            <Action label="Отменить правку" variant="subtle" onPress={() => setEditing(false)} />
+            <Action label="Отменить правку" variant="subtle" onPress={() => {
+              onDraftDirty(false);
+              setEditing(false);
+            }} />
           </>
         ) : (
           <>
@@ -206,7 +275,16 @@ export function VisitDetails({ role, clinic, visit, history, onSave, onBack }: {
   );
 }
 const demoUi = StyleSheet.create({
-  group: { backgroundColor: colors.surface, borderRadius: radius.md, overflow: 'hidden' },
-  row: { padding: spacing.md, gap: spacing.xs },
-  separator: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  group: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
+  row: { flexDirection: 'row', alignItems: 'flex-start', padding: spacing.md, gap: spacing.base },
+  rowTitle: { ...ui.body, fontWeight: '700' },
+  separator: { borderTopWidth: 1, borderTopColor: colors.border },
+  dateBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.base, paddingHorizontal: spacing.xs },
+  time: { backgroundColor: colors.tint, borderRadius: radius.sm, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm },
+  timeText: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: colors.green, fontVariant: ['tabular-nums'] },
+  status: { ...ui.caption, flexShrink: 1, alignSelf: 'flex-start', backgroundColor: colors.tint, borderRadius: radius.sm, paddingVertical: spacing.xs, paddingHorizontal: spacing.sm },
+  waiting: { color: colors.waiting, backgroundColor: colors.waitingBackground },
+  progress: { flexDirection: 'row', gap: spacing.xs },
+  segment: { flex: 1, height: 4, borderRadius: radius.pill, backgroundColor: colors.border },
+  segmentComplete: { backgroundColor: colors.green },
 });

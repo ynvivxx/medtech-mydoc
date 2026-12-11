@@ -6,19 +6,22 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "plugins": ["expo-system-ui"],
     "ios": {
+      "bundleIdentifier": "kz.medtech.mydoc",
       "supportsTablet": true
     },
     "android": {
+      "package": "kz.medtech.mydoc",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#086A67",
         "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false
     },
     "web": {
+      "lang": "ru",
       "favicon": "./assets/favicon.png"
     }
   }
