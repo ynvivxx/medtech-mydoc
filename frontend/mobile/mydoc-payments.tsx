@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { fetch } from 'expo/fetch';
 import { formatMyDocMoney } from './mydoc-price';
-import { Action, Page, ui } from './ui';
+import { Page, ui } from './ui';
+import { EmptyStateView } from './src/components/ui';
 
 type Payment = { id: number; appointmentId: number; amount?: number; operation?: 'income' | 'refund'; hasCheck: boolean };
 const server = process.env.EXPO_PUBLIC_CATALOG_URL?.replace(/\/+$/, '');
@@ -26,14 +27,12 @@ export function MyDocPayments({ code, onBack }: { code: string; onBack: () => vo
   return <Page title="Платежи" badge="" onBack={onBack} bottomTabs>
     <Text style={ui.muted}>История платежей MyDoc. Оплата и скачивание чеков пока недоступны.</Text>
     {state === 'loading' && <Text style={ui.body}>Читаем платежи из MyDoc…</Text>}
-    {state === 'error' && <>
-      <Text accessibilityRole="alert" style={ui.body}>Не удалось прочитать платежи MyDoc.</Text>
-      <Action label="Повторить" onPress={() => { setState('loading'); setAttempt((value) => value + 1); }} />
-    </>}
+    {state === 'error' && <EmptyStateView compact alert icon="cloud-offline-outline" title="Не удалось прочитать платежи MyDoc."
+      actionLabel="Повторить" onAction={() => { setState('loading'); setAttempt((value) => value + 1); }} />}
     {state === 'ready' && (payments.length ? payments.map((item) => <View key={item.id} style={ui.card}>
       <Text style={ui.heading}>Визит №{item.appointmentId}</Text>
       <Text style={ui.body}>{item.operation === 'refund' ? 'Возврат' : item.operation === 'income' ? 'Платёж' : 'Операция'} · {formatMyDocMoney(item.amount) ?? 'сумма не указана'}</Text>
       {item.hasCheck && <Text style={ui.muted}>В MyDoc есть чек по этой операции.</Text>}
-    </View>) : <Text style={ui.body}>По этим визитам MyDoc не вернул платежей.</Text>)}
+    </View>) : <EmptyStateView compact icon="receipt-outline" title="По этим визитам MyDoc не вернул платежей." />)}
   </Page>;
 }

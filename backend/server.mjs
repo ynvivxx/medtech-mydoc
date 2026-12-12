@@ -16,6 +16,11 @@ export function createCatalogServer(catalog, { webOrigin, workspaces, booking, t
     };
 
     const [path, query] = req.url?.split('?', 2) ?? [];
+    if (path === '/healthz') {
+      if (req.method === 'GET') return json(200, { status: 'ok' });
+      res.setHeader('Allow', 'GET');
+      return json(405, { code: 'METHOD_NOT_ALLOWED' });
+    }
     const handler = testVisit?.matches(path) ? testVisit :
       booking?.matches(path) ? booking : workspaces?.matches(path) ? workspaces : null;
     if (handler) {

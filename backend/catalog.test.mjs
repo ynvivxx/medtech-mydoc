@@ -63,6 +63,17 @@ async function start(t, replies) {
   return { url: 'http://127.0.0.1:' + server.address().port, calls };
 }
 
+test('проверка живости не вызывает MyDoc и допускает только GET', async (t) => {
+  const { url, calls } = await start(t, []);
+  const healthy = await fetch(url + '/healthz');
+  assert.equal(healthy.status, 200);
+  assert.deepEqual(await healthy.json(), { status: 'ok' });
+  const invalid = await fetch(url + '/healthz', { method: 'POST' });
+  assert.equal(invalid.status, 405);
+  assert.equal(invalid.headers.get('allow'), 'GET');
+  assert.deepEqual(calls, []);
+});
+
 test('проверяет доступ, собирает страницы, передаёт только поля каталога', async (t) => {
   const { url, calls } = await start(t, [
     success([{ id: 4, name: 'Филиал', director: 'Не передавать' }]),

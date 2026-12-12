@@ -5,6 +5,7 @@ import { demoProtocolFields, emptyDemoProtocol, parseDemoProtocol, protocolField
 import { openVisitCalendar } from './demo-calendar';
 import { exportTestVisitProtocol } from './protocol-export';
 import { Action, Page, ui } from './ui';
+import { EmptyStateView } from './src/components/ui';
 import { formatMyDocMoney } from './mydoc-price';
 
 const server = process.env.EXPO_PUBLIC_CATALOG_URL?.replace(/\/+$/, '');
@@ -215,7 +216,7 @@ export function TestVisitDetails({ session, appointmentId, names, onBack, onDraf
       <Text style={ui.muted}>Протокол хранится в приложении</Text>
       {fields ? demoProtocolFields.map(({ key, label }) => fields[key] ?
         <Text key={key} style={ui.body}>{label}: {fields[key]}</Text> : null) :
-        <Text style={ui.body}>Заключение пока не добавлено</Text>}
+        <EmptyStateView compact icon="document-text-outline" title="Заключение пока не добавлено" />}
       {!doctor && fields && <Action label="Скачать протокол" disabled={pending || stale}
         onPress={() => { setExportError(false); void exportTestVisitProtocol(receipt, fields).catch(() => setExportError(true)); }} />}
       {exportError && <Text accessibilityRole="alert" style={ui.body}>Не удалось скачать протокол.</Text>}

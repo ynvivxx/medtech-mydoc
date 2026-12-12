@@ -24,6 +24,7 @@ const types = new Map([
   ['.js', 'text/javascript'],
   ['.ttf', 'font/ttf'],
   ['.ico', 'image/x-icon'],
+  ['.webp', 'image/webp'],
 ]);
 const assets = new Map();
 let browser;
@@ -219,7 +220,15 @@ test('контрольная запись: каталог, один synthetic PO
     await show(target, 'Главная');
   }
   await enter(page);
+  await show(page, 'У вас пока нет предстоящих визитов');
   await screenshot(page, '02-patient-home');
+  await click(page, 'Медкарта');
+  await click(page, 'Анализы');
+  await show(page, 'Результаты пока недоступны.');
+  await screenshot(page, '11-empty-results');
+  await click(page, 'Документы');
+  await show(page, 'Документы, фото и видео пока недоступны.');
+  await screenshot(page, '12-empty-documents');
   await click(page, 'Запись');
   await click(page, branch.name);
   await click(page, service.name);
@@ -332,6 +341,8 @@ test('кабинет врача: расписание MyDoc и отдельны�
     await show(page, heading);
     await show(page, 'MyDoc · тестовый доступ');
     if (access === doctorCode) {
+      await show(page, 'На эту дату приёмов нет');
+      await screenshot(page, '13-empty-schedule');
       await click(page, '13.12.2026');
       if (!live) await show(page, 'Рабочее время: 08:00–13:00, 14:00–20:00');
       await screenshot(page, '07-doctor-schedule');
@@ -531,6 +542,22 @@ async function openCatalog(page) {
   await click(page, 'Посмотреть клиники и услуги');
   await click(page, branch.name);
 }
+
+test('иллюстрация входа помещается на 320 px, ошибка каталога восстанавливается повтором', async (t) => {
+  installFixture();
+  const page = await open(t, { width: 320, height: 568 });
+  await page.waitForFunction(() => [...document.images].some((img) =>
+    img.src.includes('mydoc-sign-in') && img.complete && img.naturalWidth > 0));
+  const actionBounds = await button(page, 'Войти').boundingBox();
+  assert.ok(actionBounds && actionBounds.y + actionBounds.height <= 568);
+  await screenshot(page, '14-login-320');
+  await page.route('**/api/branches', (route) => route.abort('internetdisconnected'), { times: 1 });
+  await click(page, 'Посмотреть клиники и услуги');
+  await show(page, 'Нет связи с сервером каталога');
+  await screenshot(page, '15-offline-catalog');
+  await click(page, 'Повторить');
+  await button(page, branch.name).waitFor();
+});
 
 const liveCatalog = process.env.MYDOC_TEST_LIVE_CATALOG_URL;
 test('гостевые экраны читают живой каталог', { skip: !liveCatalog }, async (t) => {

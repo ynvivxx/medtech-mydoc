@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CARBON_THEME, FONTS } from '../../theme/tokens';
 import { LiquidGlassSurface } from './LiquidGlassShader';
 
@@ -29,7 +29,7 @@ export function AnimatedSegment<T extends string>({
   const itemWidth = options.length > 0 ? innerWidth / options.length : 0;
 
   useEffect(() => {
-    if (itemWidth <= 0) return;
+    if (itemWidth <= 0 || Platform.OS === 'web') return;
     Animated.spring(translateX, {
       toValue: activeIndex * itemWidth,
       useNativeDriver: true,
@@ -52,7 +52,7 @@ export function AnimatedSegment<T extends string>({
               styles.sliderWrap,
               {
                 width: itemWidth,
-                transform: [{ translateX }],
+                transform: [{ translateX: Platform.OS === 'web' ? activeIndex * itemWidth : translateX }],
               },
             ]}
           >

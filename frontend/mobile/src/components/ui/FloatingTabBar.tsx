@@ -50,7 +50,7 @@ export const FloatingTabBar = React.memo(function FloatingTabBar({
   const tabWidth = roleTabs.length > 0 ? innerWidth / roleTabs.length : 0;
 
   useEffect(() => {
-    if (tabWidth <= 0) return;
+    if (tabWidth <= 0 || Platform.OS === 'web') return;
     Animated.spring(translateX, {
       toValue: activeIndex * tabWidth,
       useNativeDriver: true,
@@ -84,7 +84,7 @@ export const FloatingTabBar = React.memo(function FloatingTabBar({
                 styles.sliderWrap,
                 {
                   width: tabWidth,
-                  transform: [{ translateX }],
+                  transform: [{ translateX: Platform.OS === 'web' ? activeIndex * tabWidth : translateX }],
                 },
               ]}
             >

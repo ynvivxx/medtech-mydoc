@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { fetch } from 'expo/fetch';
 import { colors, radius, spacing } from './theme';
-import { Action, Page, PageHeader, ui } from './ui';
+import { Action, Icon, Page, PageHeader, ui, type IconName } from './ui';
+import { EmptyStateView } from './src/components/ui';
 import { BookingConfirmation } from './booking-confirmation';
 import { formatMyDocMoney, servicePriceLabel, type MyDocPrice } from './mydoc-price';
 
@@ -249,19 +250,17 @@ function CachedLabel({ readAt }: { readAt: number }) {
   );
 }
 
-function CatalogStatus({ state, retry, empty, previousReadAt }: {
+function CatalogStatus({ state, retry, empty, previousReadAt, emptyIcon = 'calendar-outline' }: {
   state: LoadState;
   retry: () => void;
   empty: string;
   previousReadAt?: number;
+  emptyIcon?: IconName;
 }) {
   if (!serverUrl) return <Text style={ui.body}>Сервер каталога не настроен в этой сборке.</Text>;
   if (state.kind === 'ready') {
     return state.items.length ? <Action label="Обновить список" variant="subtle" onPress={retry} /> : (
-      <View style={styles.status}>
-        <Text style={ui.body}>{empty}</Text>
-        <Action label="Обновить список" variant="subtle" onPress={retry} />
-      </View>
+      <EmptyStateView compact icon={emptyIcon} title={empty} actionLabel="Обновить список" onAction={retry} />
     );
   }
   if (state.kind === 'loading') {
@@ -275,11 +274,11 @@ function CatalogStatus({ state, retry, empty, previousReadAt }: {
   }
   const [title, description] = problems[state.kind];
   return (
-    <View style={styles.status} accessibilityLiveRegion="polite">
-      <Text style={ui.heading}>{title}</Text>
-      <Text style={ui.muted}>{description}</Text>
+    <View accessibilityLiveRegion="polite">
+      <EmptyStateView compact alert icon={state.kind === 'network' ? 'cloud-offline-outline' :
+        state.kind === 'expired' ? 'time-outline' : 'alert-circle-outline'} title={title} description={description}
+        actionLabel={state.kind !== 'unavailable' ? 'Повторить' : undefined} onAction={retry} />
       {previousReadAt !== undefined && <CachedLabel readAt={previousReadAt} />}
-      {state.kind !== 'unavailable' && <Action label="Повторить" onPress={retry} />}
     </View>
   );
 }
@@ -294,7 +293,7 @@ export function CatalogScreen({ onBack, onBranch, forAvailability = false, botto
 
   return (
     <Page title={bottomTabs ? 'Куда хотите записаться?' : 'Выберите филиал'} badge="Данные MyDoc" onBack={onBack} bottomTabs={bottomTabs}>
-      <CatalogStatus state={state} retry={retry} previousReadAt={previousReadAt} empty="Нет доступных филиалов." />
+      <CatalogStatus state={state} retry={retry} previousReadAt={previousReadAt} empty="Нет доступных филиалов." emptyIcon="business-outline" />
       {displayed.length > 0 && (
         <View style={styles.group}>
           {displayed.map((item, index) => (
@@ -302,6 +301,7 @@ export function CatalogScreen({ onBack, onBranch, forAvailability = false, botto
               accessibilityHint={forAvailability ? 'Открывает услуги для онлайн-записи' : 'Открывает список услуг филиала'}
               onPress={() => onBranch(item)}
               style={({ pressed }) => [styles.branch, index > 0 && styles.separator, pressed && ui.rowPressed]}>
+              <Icon name="business-outline" size={18} color={colors.muted} />
               <Text style={[ui.body, styles.branchName]}>{item.name}</Text>
               <Text accessibilityElementsHidden importantForAccessibility="no" style={ui.buttonLabel}>›</Text>
             </Pressable>
@@ -346,7 +346,7 @@ export function CatalogServices({ branch, online = false, onBack, onOnline, onSe
         </View>
       )}
       renderItem={({ item, index }) => online ? (
-        <ChoiceRow title={item.name} subtitle={servicePriceLabel(item)} separated={index > 0} onPress={() => onService(item)} />
+        <ChoiceRow title={item.name} subtitle={servicePriceLabel(item)} icon="medkit-outline" separated={index > 0} onPress={() => onService(item)} />
       ) : (
         <View style={[styles.service, index > 0 && styles.separator]}>
           <Text style={ui.body}>{item.name}</Text>
@@ -360,13 +360,14 @@ export function CatalogServices({ branch, online = false, onBack, onOnline, onSe
   );
 }
 
-function ChoiceRow({ title, subtitle, separated, selected, onPress }: {
-  title: string; subtitle?: string; separated: boolean; selected?: boolean; onPress: () => void;
+function ChoiceRow({ title, subtitle, icon, separated, selected, onPress }: {
+  title: string; subtitle?: string; icon: IconName; separated: boolean; selected?: boolean; onPress: () => void;
 }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title}
       accessibilityState={selected === undefined ? undefined : { selected }} onPress={onPress}
       style={({ pressed }) => [styles.branch, styles.choiceSurface, separated && styles.separator, (pressed || selected) && ui.rowPressed]}>
+      <Icon name={icon} size={18} color={colors.muted} />
       <View style={styles.branchName}>
         <Text style={ui.body}>{title}</Text>
         {subtitle && <Text style={ui.muted}>{subtitle}</Text>}
@@ -390,11 +391,11 @@ export function CatalogStaff({ branch, service, onBack, onStaff, bottomTabs }: {
   const { state, displayed, retry } = useCatalog(servicePath(branch, service), 'staff', branch.id, false);
   return (
     <Page title="Выберите врача" subtitle={branch.name + ' · ' + service.name} badge="Данные MyDoc" onBack={onBack} bottomTabs={bottomTabs}>
-      <CatalogStatus state={state} retry={retry} empty="MyDoc не вернул доступных врачей для этой услуги." />
+      <CatalogStatus state={state} retry={retry} empty="MyDoc не вернул доступных врачей для этой услуги." emptyIcon="person-outline" />
       {displayed.length > 0 && (
         <View style={styles.group}>
           {displayed.map((item, index) => (
-            <ChoiceRow key={item.id} title={item.name} subtitle={formatMyDocMoney(item.cost) ?? 'Цена у врача не указана'}
+            <ChoiceRow key={item.id} title={item.name} subtitle={formatMyDocMoney(item.cost) ?? 'Цена у врача не указана'} icon="person-outline"
               separated={index > 0} onPress={() => onStaff(item)} />
           ))}
         </View>
@@ -514,7 +515,7 @@ function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, on
             if (!start) return <View key={item.id} style={[styles.service, index > 0 && styles.separator]}>
               <Text style={ui.body}>{item.name}</Text>
             </View>;
-            return <ChoiceRow key={item.id} title={item.name} subtitle={'Начало в ' + start}
+            return <ChoiceRow key={item.id} title={item.name} subtitle={'Начало в ' + start} icon="time-outline"
               separated={index > 0} selected={time === start} onPress={() => onTime(start)} />;
           })}
         </View>

@@ -36,8 +36,10 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
+    minHeight: 0,
+    overflow: 'hidden',
   },
   source: {
-    color: CARBON_THEME.textSecondary, textAlign: 'center', fontSize: 12, paddingTop: 4,
+    color: CARBON_THEME.textSecondary, textAlign: 'center', fontSize: 12, paddingTop: 4, paddingBottom: 6,
   },
 });

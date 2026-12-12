@@ -1,13 +1,15 @@
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DOCTORS, QUICK_LOGIN_PRESETS, type QuickLoginPreset } from '../data/clinicalData';
 import { LiquidGlassSurface, SmartAvatar, StatusBadge } from '../components/ui';
 import { readVisit, TestVisitError, type TestVisitSession } from '../../test-visit';
-import { Action, ui } from '../../ui';
+import { Action, Icon, ui } from '../../ui';
 import { MEDIA } from '../theme/media';
 import { CARBON_THEME, FONTS, RADIUS, SPACING, TYPOGRAPHY } from '../theme/tokens';
+
+const signInArt = require('../../assets/images/mydoc-sign-in.webp');
 
 export function AuthScreen({
   storageReady,
@@ -29,9 +31,11 @@ export function AuthScreen({
   onMyDocLogin?: (session: TestVisitSession) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { width, height, fontScale } = useWindowDimensions();
+  const artHeight = height < 470 || fontScale > 1.45 ? 0 : width < 360 || height < 660 ? 80 : 126;
   const [code, setCode] = useState('');
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string; connection?: boolean }>();
   const [showTraining, setShowTraining] = useState(false);
   const locked = useRef(false);
 
@@ -39,18 +43,18 @@ export function AuthScreen({
     if (!onMyDocLogin || locked.current) return;
     const access = code.trim();
     if (!/^[A-Za-z0-9_-]{43}$/.test(access)) {
-      setError('Код не подходит. Проверьте его и попробуйте ещё раз.');
+      setError({ message: 'Код не подходит. Проверьте его и попробуйте ещё раз.' });
       return;
     }
     locked.current = true;
     setPending(true);
-    setError('');
+    setError(undefined);
     try {
       const receipt = await readVisit(access);
       onMyDocLogin({ code: access, receipt });
     } catch (failure) {
-      setError(failure instanceof TestVisitError ? failure.message :
-        'Не удалось подключиться. Проверьте интернет и повторите.');
+      setError(failure instanceof TestVisitError ? { message: failure.message, connection: failure.reason === 'server' } :
+        { message: 'Не удалось подключиться. Проверьте интернет и повторите.', connection: true });
     } finally {
       locked.current = false;
       setPending(false);
@@ -80,16 +84,22 @@ export function AuthScreen({
           <Text style={styles.brandTitle}>MyDoc</Text>
         </View>
       </View>
+      {artHeight > 0 && <Image source={signInArt} resizeMode="cover" accessible={false} aria-hidden
+        style={[styles.heroArt, { height: artHeight }]} />}
       <Text accessibilityRole="header" style={styles.loginTitle}>Вход в MyDoc</Text>
       <Text style={styles.brandSubtitle}>Запись на приём, визиты и медкарта клиники.</Text>
       <TextInput accessibilityLabel="Код доступа" placeholder="Код доступа" secureTextEntry
         placeholderTextColor={CARBON_THEME.textSecondary} autoCapitalize="none" autoCorrect={false}
         editable={!!onMyDocLogin && !pending} value={code} style={ui.input}
-        onChangeText={(value) => { setCode(value); setError(''); }} onSubmitEditing={() => void signIn()} />
+        onChangeText={(value) => { setCode(value); setError(undefined); }} onSubmitEditing={() => void signIn()} />
       <Action label={pending ? 'Входим…' : 'Войти'} variant="primary"
         disabled={!onMyDocLogin || pending || !code.trim()} onPress={() => void signIn()} />
       {pending && <ActivityIndicator accessibilityLabel="Проверяем код доступа" color={CARBON_THEME.textPrimary} />}
-      {!!error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
+      {error && <View style={styles.errorBox}>
+        <Icon name={error.connection ? 'cloud-offline-outline' : 'alert-circle-outline'}
+          size={19} color={CARBON_THEME.statusDangerText} />
+        <Text accessibilityRole="alert" style={styles.errorText}>{error.message}</Text>
+      </View>}
       <Text style={styles.brandSubtitle}>{onMyDocLogin
         ? 'Тестовый доступ. Используйте код пациента или врача.'
         : 'В этой сборке вход в MyDoc недоступен.'}</Text>
@@ -181,6 +191,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.md,
+  },
+  heroArt: {
+    width: '100%',
+    borderRadius: RADIUS.lg,
+    backgroundColor: CARBON_THEME.bgCanvas,
   },
   logoBox: {
     width: 44,

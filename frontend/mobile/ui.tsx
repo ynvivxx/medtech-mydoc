@@ -2,10 +2,11 @@ import { useEffect, useRef } from 'react';
 import type { ComponentProps, ComponentRef, ReactNode } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius, spacing, typography } from './theme';
 
 export const ui = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
+  screen: { flex: 1 },
   content: {
     paddingTop: spacing.lg, paddingBottom: spacing.xxl, paddingHorizontal: spacing.lg, gap: spacing.lg,
     width: '100%', maxWidth: 560, alignSelf: 'center',
@@ -38,7 +39,7 @@ export const ui = StyleSheet.create({
   multiline: { minHeight: 112, textAlignVertical: 'top' },
 });
 
-type IconName = ComponentProps<typeof Ionicons>['name'];
+export type IconName = ComponentProps<typeof Ionicons>['name'];
 
 export function Icon({ name, size = 20, color = colors.green }: { name: IconName; size?: number; color?: string }) {
   return <Ionicons name={name} size={size} color={color} accessible={false}
@@ -83,8 +84,10 @@ export function PageHeader({ title, subtitle, badge, onBack }: PageHeaderProps) 
 }
 
 export function Page({ children, badge = 'Учебный режим', bottomTabs, ...header }: PageHeaderProps & { children: ReactNode; bottomTabs?: boolean }) {
+  const insets = useSafeAreaInsets();
+  const bottomPad = bottomTabs ? Math.max(insets.bottom, 12) + 96 : Math.max(insets.bottom, spacing.xxl);
   return (
-    <ScrollView style={ui.screen} contentContainerStyle={[ui.content, bottomTabs && { paddingBottom: 100 }]}
+    <ScrollView style={ui.screen} contentContainerStyle={[ui.content, { paddingBottom: bottomPad }]}
       keyboardShouldPersistTaps="handled">
       <PageHeader {...header} badge={badge} />
       {children}

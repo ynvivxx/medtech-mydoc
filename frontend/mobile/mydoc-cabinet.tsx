@@ -1,14 +1,14 @@
 import { fetch } from 'expo/fetch';
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
-import { AnimatedSegment, LiquidGlassSurface, StatusBadge } from './src/components/ui';
+import { AnimatedSegment, EmptyStateView, LiquidGlassSurface, StatusBadge } from './src/components/ui';
 import { CARBON_THEME, SPACING, TYPOGRAPHY } from './src/theme/tokens';
 import { formatMyDocMoney } from './mydoc-price';
 import {
   clock, journalStatuses, readMyDocContext, readMyDocSchedule, TestVisitError, timeLabel, visitStartsAt,
   type ScheduledVisit, type Schedule, type TestVisitSession, type VisitContext,
 } from './test-visit';
-import { Action, Page, ui } from './ui';
+import { Action, Icon, Page, ui } from './ui';
 
 type Name = { id: number; name: string };
 type Names = { clinic?: string; services: Name[]; doctors: Name[] };
@@ -126,6 +126,8 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
   const ready = data.phase === 'ready';
   const partial = !!data.schedule?.unavailable;
   const unavailable = data.phase === 'error' || data.phase === 'expired';
+  const problem = data.phase === 'expired' ? 'Доступ завершён. Войдите повторно.' : visits.length && !unavailable
+    ? 'Часть визитов не удалось подтвердить.' : doctor ? 'Не удалось загрузить расписание' : 'Не удалось загрузить визиты';
   const { receipt, code } = session;
   const [context, setContext] = useState<{ key: string; result?: VisitContext }>();
   const contextVisit = section === 'schedule' ? dayVisit : section === 'card' ? visits[0] : undefined;
@@ -143,16 +145,20 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
   }, [contextKey, doctor, data.refreshRevision]);
   const currentContext = context?.key === contextKey ? context?.result : undefined;
 
-  const row = (visit: ScheduledVisit) => {
+  const row = (visit: ScheduledVisit, document = false) => {
     const service = data.names.services.find(({ id }) => id === visit.serviceId)?.name;
     const staff = data.names.doctors.find(({ id }) => id === visit.staffId)?.name;
     const details = [doctor ? 'Тестовый пациент' : staff, clinic, journalStatuses[visit.journalStatus ?? 0],
       formatMyDocMoney(visit.journalCost)].filter(Boolean).join(' · ');
     return <Pressable key={visit.appointmentId} accessibilityRole="button" onPress={() => onOpenVisit(visit)}
       style={({ pressed }) => [styles.visit, pressed && { opacity: 0.7 }]}>
-      <Text style={styles.visitDate}>{timeLabel(visit).replace(' (UTC+5)', '')}</Text>
-      <Text style={styles.visitTitle}>{service ?? 'Приём'}</Text>
-      <Text style={ui.muted}>{details}</Text>
+      <View style={styles.visitIcon}><Icon name={document ? 'document-text-outline' : 'calendar-outline'} size={17} /></View>
+      <View style={styles.visitText}>
+        <Text style={styles.visitDate}>{timeLabel(visit).replace(' (UTC+5)', '')}</Text>
+        <Text style={styles.visitTitle}>{service ?? 'Приём'}</Text>
+        <Text style={ui.muted}>{details}</Text>
+      </View>
+      <Icon name="chevron-forward" size={15} color={CARBON_THEME.textSecondary} />
     </Pressable>;
   };
   const title = { home: 'Главная', visits: 'Мои визиты', documents: 'Медкарта', schedule: 'Расписание',
@@ -160,14 +166,15 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
 
   return <Page title={title} badge="" bottomTabs onBack={section === 'card' || section === 'limits' ? onBack : undefined}>
     {section === 'home' && <>
-      <Text style={ui.muted}>Клиника визитов · {clinic}</Text>
+      <View style={ui.inline}><Icon name="business-outline" size={16} /><Text style={ui.muted}>Клиника визитов · {clinic}</Text></View>
       {upcoming[0] ? <LiquidGlassSurface variant="glass" radius={20}>
         <View style={styles.hero}>
           <Text style={ui.heading}>Ближайший приём</Text>
           {row(upcoming[0])}
           <Action label="Подробнее" onPress={() => onOpenVisit(upcoming[0])} />
         </View>
-      </LiquidGlassSurface> : ready && !partial && <Text style={ui.body}>У вас пока нет предстоящих визитов</Text>}
+      </LiquidGlassSurface> : ready && !partial && <EmptyStateView compact icon="calendar-outline"
+        title="У вас пока нет предстоящих визитов" />}
       <Action label="Записаться на приём" variant="primary" onPress={onBooking} />
       <View style={ui.row}>
         <Action label="Мои визиты" onPress={onVisits} />
@@ -177,24 +184,25 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
     </>}
     {section === 'visits' && <>
       <Text style={ui.heading}>Предстоящие</Text>
-      {upcoming.map(row)}
-      {ready && !partial && !upcoming.length && <Text style={ui.muted}>Предстоящих визитов нет.</Text>}
+      {upcoming.map((visit) => row(visit))}
+      {ready && !partial && !upcoming.length && <EmptyStateView compact icon="calendar-outline" title="Предстоящих визитов нет." />}
       <Text style={ui.heading}>Прошедшие</Text>
-      {past.map(row)}
-      {ready && !partial && !past.length && <Text style={ui.muted}>Прошедших визитов нет.</Text>}
+      {past.map((visit) => row(visit))}
+      {ready && !partial && !past.length && <EmptyStateView compact icon="time-outline" title="Прошедших визитов нет." />}
     </>}
     {section === 'documents' && <>
       <AnimatedSegment options={[{ key: 'protocols', label: 'Протоколы' }, { key: 'labs', label: 'Анализы' },
         { key: 'files', label: 'Документы' }]} value={recordTab} onChange={onRecordTab} />
       {recordTab === 'protocols' ? <>
-        {protocols.map(row)}
-        {ready && !partial && !protocols.length && <Text style={ui.body}>Заключения пока не добавлены.</Text>}
+        {protocols.map((visit) => row(visit, true))}
+        {ready && !partial && !protocols.length && <EmptyStateView compact icon="document-text-outline" title="Заключения пока не добавлены." />}
         {!!protocols.length && <Text style={ui.muted}>Протоколы хранятся в приложении.</Text>}
-      </> : <Text style={ui.body}>{recordTab === 'labs' ? 'Результаты пока недоступны.' :
-        'Документы, фото и видео пока недоступны.'}</Text>}
+      </> : recordTab === 'labs' ?
+        <EmptyStateView compact icon="flask-outline" title="Результаты пока недоступны." /> :
+        <EmptyStateView compact icon="document-text-outline" title="Документы, фото и видео пока недоступны." />}
     </>}
     {section === 'schedule' && <>
-      <Text style={ui.body}>{clinic}</Text>
+      <View style={ui.inline}><Icon name="business-outline" size={16} /><Text style={ui.body}>{clinic}</Text></View>
       <View style={ui.row}>
         {[...new Set([clinicDay, day, ...days])].sort().map((date) => <Action key={date}
           label={date.split('-').reverse().join('.')} selected={day === date} onPress={() => onScheduleDay(date)} />)}
@@ -205,8 +213,8 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
           'Рабочие интервалы на эту дату не указаны.' :
           context?.key === contextKey ? 'Рабочее время пока недоступно.' : 'Загружаем рабочее время…'
       }</Text>}
-      {dayVisits.map(row)}
-      {ready && !partial && !dayVisits.length && <Text style={ui.body}>На эту дату приёмов нет</Text>}
+      {dayVisits.map((visit) => row(visit))}
+      {ready && !partial && !dayVisits.length && <EmptyStateView compact icon="calendar-outline" title="На эту дату приёмов нет" />}
     </>}
     {section === 'patients' && <>
       <Text style={ui.body}>{clinic}</Text>
@@ -216,7 +224,7 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
       <Text style={ui.body}>Тестовая карта пациента · {clinic}</Text>
       {currentContext?.cardConfirmed && <StatusBadge label="Карта подтверждена" variant="success" />}
       <Text style={ui.heading}>История визитов</Text>
-      {visits.map(row)}
+      {visits.map((visit) => row(visit))}
       <Text style={ui.muted}>Анализы, документы и материалы пока недоступны. Локальный протокол открывается в визите.</Text>
     </>}
     {section === 'profile' && <>
@@ -232,20 +240,22 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
     </Text>}
     {section !== 'profile' && section !== 'limits' && <>
       {data.phase === 'loading' && <Text accessibilityLiveRegion="polite" style={ui.muted}>Загружаем данные MyDoc…</Text>}
-      {partial && <Text accessibilityRole="alert" style={ui.muted}>{visits.length
-        ? 'Часть визитов не удалось подтвердить.' : doctor ? 'Не удалось загрузить расписание' : 'Не удалось загрузить визиты'}</Text>}
-      {unavailable && <Text accessibilityRole="alert" style={ui.body}>{data.phase === 'expired'
-        ? 'Доступ завершён. Войдите повторно.' : doctor ? 'Не удалось загрузить расписание' : 'Не удалось загрузить визиты'}</Text>}
-      {data.phase === 'expired' ? <Action label="Войти повторно" onPress={onLogout} /> :
-        <Action label={unavailable || partial ? 'Повторить' : 'Обновить'} variant="subtle" disabled={data.phase === 'loading'}
-          onPress={data.refresh} />}
+      {unavailable || partial ? <EmptyStateView compact alert
+        icon={data.phase === 'expired' ? 'lock-closed-outline' : unavailable ? 'cloud-offline-outline' : 'alert-circle-outline'}
+        title={problem} actionLabel={data.phase === 'expired' ? 'Войти повторно' : 'Повторить'}
+        onAction={data.phase === 'expired' ? onLogout : data.refresh} /> :
+        <Action label="Обновить" variant="subtle" disabled={data.phase === 'loading'} onPress={data.refresh} />}
     </>}
   </Page>;
 }
 
 const styles = StyleSheet.create({
   hero: { padding: SPACING.md, gap: SPACING.sm },
-  visit: { gap: 3, paddingVertical: SPACING.sm, borderBottomColor: CARBON_THEME.divider, borderBottomWidth: 1 },
+  visit: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minHeight: 48,
+    paddingVertical: SPACING.sm, borderBottomColor: CARBON_THEME.divider, borderBottomWidth: 1 },
+  visitIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: CARBON_THEME.accentSilverSoft,
+    alignItems: 'center', justifyContent: 'center' },
+  visitText: { flex: 1, gap: 3, minWidth: 0 },
   visitDate: { ...TYPOGRAPHY.caption, color: CARBON_THEME.textSecondary },
   visitTitle: { ...TYPOGRAPHY.cardTitle, color: CARBON_THEME.textPrimary },
 });
