@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createCatalog, createMyDocRequest, isDate } from './catalog.mjs';
+import { createCatalog, createMyDocRequest, isDate, myDocPrice } from './catalog.mjs';
 
 const id = (value) => Number.isSafeInteger(value) && value > 0;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -16,8 +16,9 @@ function parseSelection(input) {
   if (!input || ![input.branchId, input.serviceId, input.staffId].every(id) ||
       !isDate(input.day) || seconds(input.time) === null ||
       typeof input.attemptId !== 'string' || !uuid.test(input.attemptId)) return null;
-  const { attemptId, branchId, serviceId, staffId, day, time } = input;
-  return { attemptId, branchId, serviceId, staffId, day, time };
+  const { attemptId, branchId, serviceId, staffId, day, time, quotedCost } = input;
+  if (quotedCost != null && (typeof quotedCost !== 'number' || myDocPrice(quotedCost) === undefined)) return null;
+  return { attemptId, branchId, serviceId, staffId, day, time, quotedCost };
 }
 
 const samePatient = (row, body) => row?.branch_id === body.branch_id && row.patient_id === body.cl_id;
@@ -157,6 +158,9 @@ export function createBooking(options) {
       const end = start + duration;
       if (!availability.windows.some(({ startSeconds, endSeconds }) => start >= startSeconds && end <= endSeconds)) {
         return { status: 'conflict' };
+      }
+      if (selection.quotedCost !== undefined && selection.quotedCost !== (availability.cost ?? null)) {
+        return { status: 'price_changed' };
       }
       const reservation = attempts.reserve({ ...selectionContext, start, end });
       if (reservation.existing) {

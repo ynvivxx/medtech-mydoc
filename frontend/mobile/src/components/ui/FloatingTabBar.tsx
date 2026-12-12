@@ -8,7 +8,7 @@ import { CARBON_THEME, FONTS } from '../../theme/tokens';
 import { LiquidGlassSurface } from './LiquidGlassShader';
 
 export type Role = 'patient' | 'doctor';
-export type RoleTab = 'dashboard' | 'booking' | 'documents' | 'patients' | 'profile';
+export type RoleTab = 'dashboard' | 'booking' | 'visits' | 'documents' | 'patients' | 'profile';
 
 type TabIconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -16,6 +16,7 @@ const TABS: Record<Role, readonly { key: RoleTab; label: string; icon: TabIconNa
   patient: [
     { key: 'dashboard', label: 'Главная', icon: 'home-outline' },
     { key: 'booking', label: 'Запись', icon: 'calendar-outline' },
+    { key: 'visits', label: 'Визиты', icon: 'list-outline' },
     { key: 'documents', label: 'Медкарта', icon: 'document-text-outline' },
     { key: 'profile', label: 'Профиль', icon: 'person-outline' },
   ],
@@ -107,11 +108,9 @@ export const FloatingTabBar = React.memo(function FloatingTabBar({
                   size={isSelected ? 18 : 20}
                   color={isSelected ? CARBON_THEME.accentTextOnWhite : CARBON_THEME.textMuted}
                 />
-                {isSelected && (
-                  <Text style={styles.activeLabel} numberOfLines={1}>
-                    {label}
-                  </Text>
-                )}
+                <Text style={[styles.label, isSelected && styles.activeLabel]} numberOfLines={1}>
+                  {label}
+                </Text>
               </Pressable>
             );
           })}
@@ -154,16 +153,18 @@ const styles = StyleSheet.create({
   tab: {
     flex: 1,
     height: 48,
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 3,
     zIndex: 1,
   },
-  activeLabel: {
+  label: {
     fontFamily: FONTS.semibold,
-    fontSize: 12,
+    fontSize: 10,
     fontWeight: '600',
+    color: CARBON_THEME.textSecondary,
+  },
+  activeLabel: {
     color: CARBON_THEME.accentTextOnWhite,
   },
 });

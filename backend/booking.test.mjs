@@ -28,7 +28,7 @@ const authorizeDefault = async (session) =>
 
 function fixture(t, {
   post = () => success(receipt), journal = defaultJournal, slots = () => free,
-  duration = 1800, staffDuration = duration, authorize = authorizeDefault,
+  duration = 1800, staffDuration = duration, authorize = authorizeDefault, cost,
 } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'mydoc-booking-'));
   const file = join(directory, 'attempts.db');
@@ -55,7 +55,7 @@ function fixture(t, {
         if (route === 'branches') return success(
           [{ id: 4, name: 'Контрольный филиал' }, { id: 5, name: 'Второй контрольный филиал' }],
           { Page: 1, Limit: 100, TotalPages: 1, TotalCount: 2 });
-        if (route === 'bookingstaff') return success([{ id: 22, fullname: 'Контрольный специалист', duration: staffDuration }]);
+        if (route === 'bookingstaff') return success([{ id: 22, fullname: 'Контрольный специалист', duration: staffDuration, cost }]);
         if (route === 'bookingavailability') return success({ date: query.datetime, master_id: 22,
           service_ids: [10], min_duration: duration, slots: slots() });
         if (route === 'appointments') return post(body);
@@ -68,6 +68,18 @@ function fixture(t, {
 
   return { ...connect(), connect, calls, posts };
 }
+
+test('не отправляет POST при изменении цены, в том числе появлении ранее неизвестной цены', async (t) => {
+  const { booking, posts } = fixture(t, { cost: 12000 });
+  for (const quotedCost of [10000, null, 0]) {
+    assert.deepEqual(await booking.confirm('trusted', { ...selection, quotedCost }), { status: 'price_changed' });
+  }
+  assert.deepEqual(await booking.confirm('trusted', { ...selection, quotedCost: '12000' }), { status: 'invalid' });
+  assert.equal(posts().length, 0);
+  assert.deepEqual(await booking.confirm('trusted', { ...selection, quotedCost: 12000 }),
+    { status: 'confirmed', appointmentId: 18 });
+  assert.equal(posts().length, 1);
+});
 
 test('проверяет окно, отправляет один POST и подтверждает ту же запись через журнал', async (t) => {
   const { booking, calls } = fixture(t);

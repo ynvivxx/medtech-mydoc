@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FloatingTabBar, type Role, type RoleTab } from './src/components/ui';
 import { CARBON_THEME } from './src/theme/tokens';
 
@@ -18,9 +19,10 @@ export function RoleTabs({
   children: ReactNode;
   source?: string;
 }) {
+  const insets = useSafeAreaInsets();
   return (
     <View style={styles.frame}>
-      <Text style={styles.source}>{source}</Text>
+      <Text style={[styles.source, source.startsWith('MyDoc') && { paddingTop: Math.max(insets.top, 4) }]}>{source}</Text>
       <View style={styles.content}>{children}</View>
       <FloatingTabBar role={role} selected={selected} onTab={onTab} />
     </View>

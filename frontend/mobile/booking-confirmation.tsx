@@ -5,18 +5,19 @@ import { Text } from 'react-native';
 import { Action, ui } from './ui';
 
 const base = process.env.EXPO_PUBLIC_CATALOG_URL?.replace(/\/+$/, '');
-type Selection = { branchId: number; serviceId: number; staffId: number; day: string; time: string };
+type Selection = { branchId: number; serviceId: number; staffId: number; day: string; time: string; quotedCost: number | null };
 
 const messages = {
-  unknown: 'Результат пока неизвестен. Проверьте статус, прежде чем записываться повторно.',
+  unknown: 'Результат пока неизвестен. Проверьте журнал MyDoc, чтобы узнать, была ли создана запись.',
   cancelled: 'MyDoc подтвердил, что визит отменён.',
   invalid: 'Не удалось проверить параметры записи.',
   forbidden: 'Сессия истекла или запись недоступна для вашей карты.',
   unavailable: 'Сервер пока недоступен. Проверьте статус записи.',
-  pending_review: 'Есть незавершённая попытка. Проверьте статус. Если время или врач менялись, откройте прежний выбор.',
+  pending_review: 'Результат пока неизвестен (есть незавершённая попытка). Проверьте статус в журнале MyDoc. Если время или врач менялись, откройте прежний выбор.',
   duration_unavailable: 'MyDoc не вернул длительность приёма.',
   rejected: 'MyDoc отклонил запись для этой карты.',
   conflict: 'Приём не помещается в доступное окно. Выберите другое время.',
+  price_changed: 'Цена в MyDoc изменилась. Обновите цену и подтвердите запись заново.',
   write_limit: 'Разрешённая контрольная отправка уже использована. Проверьте статус в MyDoc.',
   no_attempt: 'Для этого выбора пока нет сохранённой попытки. Перед отправкой сервер заново проверит окно.',
 } as const;
@@ -52,7 +53,8 @@ async function requestBooking(session: string, method: 'confirm' | 'reconcile', 
 
 type ConfirmationProps = {
   session: string; selection: Selection; available: boolean;
-  testMode?: boolean; onOpenVisits?: () => void;
+  onOpenVisits?: () => void; onOpenVisit?: (appointmentId: number) => void;
+  onRefreshQuote?: () => void;
 };
 
 export function BookingConfirmation(props: ConfirmationProps) {
@@ -61,7 +63,7 @@ export function BookingConfirmation(props: ConfirmationProps) {
   return <Confirmation key={mountKey} {...props} />;
 }
 
-function Confirmation({ session, selection, available, testMode, onOpenVisits }: ConfirmationProps) {
+function Confirmation({ session, selection, available, onOpenVisits, onOpenVisit, onRefreshQuote }: ConfirmationProps) {
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>();
   const locked = useRef(false);
@@ -86,6 +88,15 @@ function Confirmation({ session, selection, available, testMode, onOpenVisits }:
   const canCheck = !outcome || outcome.status === 'pending_review' || outcome.status === 'unknown' ||
     outcome.status === 'unavailable' || outcome.status === 'confirmed' || outcome.status === 'write_limit';
   return <>
+    {!outcome && (
+      <Text accessibilityLiveRegion="polite" style={ui.muted}>
+        {canSend
+          ? 'Время только проверено, запись ещё не создана.'
+          : available
+            ? 'Отправка недоступна для данного кода. Можно только проверить статус в журнале.'
+            : 'Отправка недоступна: выбранное время не подтверждено как свободное.'}
+      </Text>
+    )}
     {outcome && <Text accessibilityLiveRegion="polite" style={ui.body}>
       {outcome.status === 'confirmed'
         ? 'Запись подтверждена в журнале MyDoc. Номер визита: ' + outcome.appointmentId
@@ -95,9 +106,15 @@ function Confirmation({ session, selection, available, testMode, onOpenVisits }:
       Не удалось подготовить запрос на устройстве. Попробуйте ещё раз.
     </Text>}
     {pending && <Text accessibilityLiveRegion="polite" style={ui.muted}>Проверяем запись в MyDoc…</Text>}
-    {canSend && <Action label={testMode ? 'Создать контрольный визит' : 'Подтвердить запись'} variant="primary" disabled={pending}
+    {canSend && <Action label="Подтвердить запись" variant="primary" disabled={pending}
       onPress={() => void act('confirm')} />}
+    {outcome?.status === 'price_changed' && onRefreshQuote && <Action label="Обновить цену" onPress={() => {
+      onRefreshQuote();
+      attempt.current = undefined;
+      setOutcome(undefined);
+    }} />}
     {canCheck && <Action label="Проверить статус записи" disabled={pending} onPress={() => void act('reconcile')} />}
     {onOpenVisits && outcome?.status === 'confirmed' && <Action label="Открыть мои визиты" onPress={onOpenVisits} />}
+    {onOpenVisit && outcome?.status === 'confirmed' && <Action label="Открыть визит" onPress={() => onOpenVisit(outcome.appointmentId)} />}
   </>;
 }

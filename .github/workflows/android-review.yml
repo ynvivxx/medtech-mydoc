@@ -38,23 +38,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Verify public catalogue from the build runner
-        run: |
-          node --input-type=module -e '
-            const url = new URL(process.env.EXPO_PUBLIC_CATALOG_URL);
-            if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-              throw new Error("Provide a public HTTPS base URL without credentials");
-            }
-            url.pathname = url.pathname.replace(/\/+$/, "") + "/api/branches";
-            const response = await fetch(url, { signal: AbortSignal.timeout(20000), redirect: "error" });
-            if (!response.ok) throw new Error("Catalogue HTTP " + response.status);
-            const body = await response.json();
-            if (!Array.isArray(body.branches) || !body.branches.length) throw new Error("No clinics visible from runner");
-            if (process.env.EXPO_PUBLIC_MYDOC_TEST_VISIT === "1") {
-              url.pathname = url.pathname.replace(/\/api\/branches$/, "/api/booking/test-visit");
-              const access = await fetch(url, { signal: AbortSignal.timeout(20000), redirect: "error" });
-              if (access.status !== 401) throw new Error("The test cabinet must be available and require its access code");
-            }
-          '
+        run: node ../../scripts/check-review-url.mjs
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx expo prebuild --platform android --no-install

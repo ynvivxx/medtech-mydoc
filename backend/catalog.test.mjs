@@ -1,11 +1,44 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { createCatalog } from './catalog.mjs';
+import { createCatalog, createMyDocRequest } from './catalog.mjs';
 import { createCatalogServer } from './server.mjs';
 
 const baseUrl = 'https://example.test/api/';
 const token = 'fixture-token';
+
+test('общая очередь выдерживает две секунды между запросами даже после ошибки', async () => {
+  let time = 0;
+  const calls = [];
+  const request = createMyDocRequest({ token, baseUrl, now: () => time,
+    pause: async (delay) => { time += delay; },
+    fetcher: async (url) => {
+      calls.push([url.pathname, time]);
+      return url.pathname.endsWith('/journal') ? new Response(null, { status: 503 }) : success([]);
+    },
+  });
+  const results = await Promise.allSettled([request('branches'), request('journal'), request('bookingstaff')]);
+  assert.deepEqual(results.map(({ status }) => status), ['fulfilled', 'rejected', 'fulfilled']);
+  assert.deepEqual(calls, [['/api/branches', 0], ['/api/journal', 2000], ['/api/bookingstaff', 4000]]);
+});
+
+test('справочники перечитываются на границе TTL, включая параллельные запросы', async () => {
+  let time = 0;
+  const calls = [];
+  const catalog = createCatalog({ now: () => time, request: async (path) => {
+    calls.push(path);
+    const rows = path === 'branches' ? [{ id: 4, name: 'Филиал' }]
+      : [{ id: 10, name: 'Услуга', branch_id: 4, cost: time ? 12000 : 10000 }];
+    return success(rows).json();
+  } });
+  const price = async () => (await catalog.services(4))[0].cost;
+  assert.deepEqual(await Promise.all([price(), price()]), [10000, 10000]);
+  time = 29_999;
+  assert.equal(await price(), 10000);
+  time = 30_000;
+  assert.deepEqual(await Promise.all([price(), price()]), [12000, 12000]);
+  assert.deepEqual(calls, ['branches', 'services', 'branches', 'services']);
+});
 
 function success(Data, TotalPages = 1, TotalCount = Data.length, Page = 1, Limit = 100) {
   return Response.json({ IsSuccess: true, Data, Pagination: { TotalPages, TotalCount, Page, Limit } });

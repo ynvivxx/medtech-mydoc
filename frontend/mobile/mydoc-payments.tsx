@@ -23,8 +23,8 @@ export function MyDocPayments({ code, onBack }: { code: string; onBack: () => vo
     }).catch(() => { if (!controller.signal.aborted) setState('error'); }).finally(() => clearTimeout(timeout));
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [code, attempt]);
-  return <Page title="Платежи" badge="Тестовый стенд MyDoc" onBack={onBack}>
-    <Text style={ui.muted}>История по разрешённым тестовым визитам. Оплата и скачивание чеков здесь недоступны.</Text>
+  return <Page title="Платежи" badge="" onBack={onBack} bottomTabs>
+    <Text style={ui.muted}>История платежей MyDoc. Оплата и скачивание чеков пока недоступны.</Text>
     {state === 'loading' && <Text style={ui.body}>Читаем платежи из MyDoc…</Text>}
     {state === 'error' && <>
       <Text accessibilityRole="alert" style={ui.body}>Не удалось прочитать платежи MyDoc.</Text>

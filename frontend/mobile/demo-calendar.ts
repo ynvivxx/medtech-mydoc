@@ -4,7 +4,6 @@ import type { Clinic, Visit } from './demo';
 import { exportTextFile } from './file-export';
 import { getServiceById } from './src/data/clinicalData';
 
-const title = 'Учебное событие';
 const stamp = (date: Date) => date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 const escapeText = (value: string) => value.replace(/\\/g, '\\\\').replace(/[;,]/g, '\\$&').replace(/\r?\n/g, '\\n');
 
@@ -12,9 +11,18 @@ export async function openDemoCalendar(clinic: Clinic, visit: Visit) {
   if (visit.clinicId !== clinic.id || !isUpcomingDemoVisit(visit) || !clinic.slots.some((time) => time === visit.time)) {
     throw new Error('Missing scheduled visit');
   }
-  const start = new Date(demoVisitStart(visit));
-  const end = new Date(start.valueOf() + getServiceById(visit.serviceId).durationMinutes * 60_000);
-  const location = clinic.name;
+  const start = demoVisitStart(visit);
+  const duration = getServiceById(visit.serviceId).durationMinutes * 60;
+  const id = [clinic.id, visit.day, visit.time.replace(':', '')].join('-');
+  await openVisitCalendar(start, duration, id, clinic.name, 'Учебное событие');
+}
+
+export async function openVisitCalendar(startAt: number, duration: number, id: string, location: string, title = 'Приём') {
+  if (!Number.isFinite(startAt) || startAt <= Date.now() || !Number.isSafeInteger(duration) || duration <= 0) {
+    throw new Error('Missing future visit');
+  }
+  const start = new Date(startAt);
+  const end = new Date(startAt + duration * 1000);
   if (Platform.OS === 'android') {
     try {
       const { startActivityAsync } = await import('expo-intent-launcher');
@@ -28,7 +36,7 @@ export async function openDemoCalendar(clinic: Clinic, visit: Visit) {
     }
   }
 
-  const uid = ['mydoc', clinic.id, visit.day, visit.time.replace(':', '')].join('-') + '@mydoc.kz';
+  const uid = 'mydoc-' + id + '@mydoc.kz';
   const event = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',

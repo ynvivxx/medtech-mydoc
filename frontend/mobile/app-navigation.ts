@@ -53,6 +53,20 @@ export function useAppNavigation<T>(initialRoute: T) {
     else window.removeEventListener('beforeunload', warnBeforeUnload);
   }
 
+  function leaveDraft(action: () => void) {
+    const leave = () => { setDraftDirty(false); action(); };
+    if (!dirty.current) {
+      leave();
+    } else if (web.current) {
+      if (window.confirm(draftWarning)) leave();
+    } else {
+      Alert.alert('Несохранённый протокол', 'Выйти без сохранения?', [
+        { text: 'Продолжить редактирование', style: 'cancel' },
+        { text: 'Выйти', style: 'destructive', onPress: leave },
+      ]);
+    }
+  }
+
   function back() {
     if (current.current.length < 2) return false;
     if (web.current) {
@@ -140,5 +154,5 @@ export function useAppNavigation<T>(initialRoute: T) {
     update(next);
   }
 
-  return { routes, go, replace, reset, back, finishFlow, setDraftDirty };
+  return { routes, go, replace, reset, back, finishFlow, setDraftDirty, leaveDraft };
 }

@@ -43,6 +43,17 @@ export function openTestBooking(request, visit, config, { now = Date.now } = {})
       return { ...selection, canSubmit: !attempts.hasDispatched() && startsAt > now() && result.status === 'no_attempt',
         status: result.status, ...(result.status === 'confirmed' ? { appointmentId: result.appointmentId } : {}) };
     },
+    async details(session, appointmentId) {
+      const result = await booking.reconcile(session, { ...selection, attemptId: randomUUID() });
+      if (result.status !== 'confirmed' || result.appointmentId !== appointmentId) return null;
+      const journal = await request('journal', { id: appointmentId, branch_id: branchId, patient_id: patientId });
+      const row = journal?.Data?.[0];
+      const detail = row?.details?.find(({ detail_status }) => detail_status === 1);
+      if (!completeJournal(journal) || journal.Data.length !== 1 || row?.id !== appointmentId ||
+          !journalMatches(row, { branch_id: branchId, cl_id: patientId, master_id: staffId,
+            service_ids: String(serviceId), day, time_from: time }, detail?.duration)) return null;
+      return { ...selection, appointmentId, duration: detail.duration, journalStatus: row.status, journalCost: detail.cost };
+    },
     close: () => attempts.close(),
   };
 }

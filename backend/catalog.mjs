@@ -12,7 +12,7 @@ export class MyDocHttpError extends Error {
 
 export class CatalogPageChangedError extends Error {}
 
-export function createMyDocRequest({ token, baseUrl, fetcher = fetch, pause = wait }) {
+export function createMyDocRequest({ token, baseUrl, fetcher = fetch, pause = wait, now = () => performance.now() }) {
   const base = new URL(baseUrl);
   if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || !token?.trim()) {
     throw new Error('Укажите HTTPS-адрес MyDoc и токен в серверном окружении.');
@@ -20,14 +20,14 @@ export function createMyDocRequest({ token, baseUrl, fetcher = fetch, pause = wa
   if (!base.pathname.endsWith('/')) base.pathname += '/';
 
   let queue = Promise.resolve();
-  let lastRequest = 0;
+  let lastRequest = -Infinity;
 
 
   return function request(path, params, { body, acceptRejection = false } = {}) {
     const task = queue.then(async () => {
-      const delay = 2_000 - (Date.now() - lastRequest);
-      if (delay > 0) await pause(delay);
-      lastRequest = Date.now();
+      const delay = 2_000 - (now() - lastRequest);
+      if (delay > 0) await pause(Math.ceil(delay));
+      lastRequest = now();
       const url = new URL(path, base);
       url.search = new URLSearchParams(params).toString();
       const response = await fetcher(url, {
@@ -65,6 +65,7 @@ export function myDocPrice(value) {
 
 export function createCatalog(options) {
   const upstream = options.request ?? createMyDocRequest(options);
+  const now = options.now ?? (() => performance.now());
   const cache = new Map();
   let lastAccessError;
   let accessGeneration = 0;
@@ -131,13 +132,13 @@ export function createCatalog(options) {
 
   function cached(key, load, lifetime = 30_000) {
     const previous = cache.get(key);
-    if (previous && (previous.expires === undefined || previous.expires > Date.now())) return previous.result;
+    if (previous && (previous.expires === undefined || previous.expires > now())) return previous.result;
     const generation = accessGeneration;
     const entry = { result: load().then((data) => {
       if (generation !== accessGeneration) throw lastAccessError;
       if (cache.get(key) === entry) {
         if (lifetime === 0) cache.delete(key);
-        else entry.expires = Date.now() + lifetime;
+        else entry.expires = now() + lifetime;
       }
       return data;
     }).catch((error) => {

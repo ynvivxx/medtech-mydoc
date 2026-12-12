@@ -1,8 +1,11 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DOCTORS, QUICK_LOGIN_PRESETS, type QuickLoginPreset } from '../data/clinicalData';
 import { LiquidGlassSurface, SmartAvatar, StatusBadge } from '../components/ui';
+import { readVisit, TestVisitError, type TestVisitSession } from '../../test-visit';
+import { Action, ui } from '../../ui';
 import { MEDIA } from '../theme/media';
 import { CARBON_THEME, FONTS, RADIUS, SPACING, TYPOGRAPHY } from '../theme/tokens';
 
@@ -14,7 +17,7 @@ export function AuthScreen({
   onOpenCatalog,
   onOpenOnlineAvailability,
   onOpenShared,
-  onOpenTestVisit,
+  onMyDocLogin,
 }: {
   storageReady: boolean;
   storageError: boolean;
@@ -23,9 +26,37 @@ export function AuthScreen({
   onOpenCatalog: () => void;
   onOpenOnlineAvailability: () => void;
   onOpenShared: () => void;
-  onOpenTestVisit?: () => void;
+  onMyDocLogin?: (session: TestVisitSession) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const [code, setCode] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [showTraining, setShowTraining] = useState(false);
+  const locked = useRef(false);
+
+  async function signIn() {
+    if (!onMyDocLogin || locked.current) return;
+    const access = code.trim();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(access)) {
+      setError('Код не подходит. Проверьте его и попробуйте ещё раз.');
+      return;
+    }
+    locked.current = true;
+    setPending(true);
+    setError('');
+    try {
+      const receipt = await readVisit(access);
+      onMyDocLogin({ code: access, receipt });
+    } catch (failure) {
+      setError(failure instanceof TestVisitError ? failure.message :
+        'Не удалось подключиться. Проверьте интернет и повторите.');
+    } finally {
+      locked.current = false;
+      setPending(false);
+    }
+  }
+
   return (
     <ScrollView
       style={styles.screen}
@@ -46,113 +77,90 @@ export function AuthScreen({
           </View>
         </LiquidGlassSurface>
         <View style={styles.brandTextCol}>
-          <View style={styles.brandTitleRow}>
-            <Text style={styles.brandTitle}>MyDoc</Text>
-            <StatusBadge label="Учебный доступ" variant="info" />
-          </View>
-          <Text style={styles.brandSubtitle}>Единая медицинская экосистема</Text>
+          <Text style={styles.brandTitle}>MyDoc</Text>
         </View>
       </View>
+      <Text accessibilityRole="header" style={styles.loginTitle}>Вход в MyDoc</Text>
+      <Text style={styles.brandSubtitle}>Запись на приём, визиты и медкарта клиники.</Text>
+      <TextInput accessibilityLabel="Код доступа" placeholder="Код доступа" secureTextEntry
+        placeholderTextColor={CARBON_THEME.textSecondary} autoCapitalize="none" autoCorrect={false}
+        editable={!!onMyDocLogin && !pending} value={code} style={ui.input}
+        onChangeText={(value) => { setCode(value); setError(''); }} onSubmitEditing={() => void signIn()} />
+      <Action label={pending ? 'Входим…' : 'Войти'} variant="primary"
+        disabled={!onMyDocLogin || pending || !code.trim()} onPress={() => void signIn()} />
+      {pending && <ActivityIndicator accessibilityLabel="Проверяем код доступа" color={CARBON_THEME.textPrimary} />}
+      {!!error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
+      <Text style={styles.brandSubtitle}>{onMyDocLogin
+        ? 'Тестовый доступ. Используйте код пациента или врача.'
+        : 'В этой сборке вход в MyDoc недоступен.'}</Text>
+      <Action label="Посмотреть клиники и услуги" variant="subtle" disabled={pending} onPress={onOpenCatalog} />
+      <Action label="Найти время приёма" variant="subtle" disabled={pending} onPress={onOpenOnlineAvailability} />
+      <Action label="Учебный режим" variant="subtle" disabled={pending}
+        onPress={() => setShowTraining((visible) => !visible)} />
 
-      <Text style={styles.brandSubtitle}>Для просмотра каталога вход не нужен. Клинические кабинеты здесь учебные; вход в личный кабинет MyDoc пока недоступен.</Text>
-
-      {/* Демо-профили */}
-      <Text style={styles.quickHeading}>Учебные роли на этом устройстве</Text>
-
-      {storageError && (
-        <View style={styles.errorBox}>
-          <Text style={styles.errorText}>Не удалось загрузить локальные записи.</Text>
-          <Pressable onPress={onRetryStorage}>
-            <Text style={styles.retryLink}>Повторить</Text>
-          </Pressable>
+      {/* Вторичный режим: Учебный режим с вымышленными данными */}
+      {showTraining && <View style={styles.secondarySection}>
+        <View style={styles.brandTitleRow}>
+          <Text style={styles.quickHeading}>Учебный режим · вымышленные данные</Text>
+          <StatusBadge label="Локальный макет" variant="warning" />
         </View>
-      )}
+        <Text style={styles.brandSubtitle}>
+          Автономный режим с вымышленными пациентами и визитами. Не подключён к MyDoc.
+        </Text>
 
-      <View style={styles.presets}>
-        {QUICK_LOGIN_PRESETS.map((preset) => {
-          const doc = preset.doctorId ? DOCTORS.find((d) => d.id === preset.doctorId) : undefined;
-          const imgSource = doc ? doc.photoUri : MEDIA.patients.azamat;
-          return (
-            <LiquidGlassSurface
-              key={preset.id}
-              variant="glass"
-              radius={16}
-              accessibilityRole="button"
-              accessibilityLabel={preset.title}
-              disabled={!storageReady}
-              onPress={() => onQuickLogin(preset)}
-            >
-              <View style={styles.presetInner}>
-                <SmartAvatar size={36} source={imgSource} name={preset.title} />
-                <View style={styles.presetBody}>
-                  <Text style={styles.presetTitle} numberOfLines={1}>
-                    {preset.title}
-                  </Text>
-                  <Text style={styles.presetSub} numberOfLines={1}>
-                    {preset.subtitle}
-                  </Text>
-                </View>
-                <StatusBadge
-                  label={preset.badge}
-                  variant={preset.allowedClinics.length === 1 ? 'warning' : 'success'}
-                />
-              </View>
-            </LiquidGlassSurface>
-          );
-        })}
-      </View>
-
-      {/* Онлайн-справочник MyDoc */}
-      <LiquidGlassSurface variant="glass" radius={20}>
-        <View style={styles.liveCatalogInner}>
-          <View style={styles.liveCatalogHeader}>
-            <Ionicons name="globe-outline" size={18} color={CARBON_THEME.textPrimary} />
-            <Text style={styles.liveCatalogTitle}>Онлайн-справочник клиник MyDoc</Text>
+        {storageError && (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>Не удалось загрузить локальные записи.</Text>
+            <Pressable onPress={onRetryStorage}>
+              <Text style={styles.retryLink}>Повторить</Text>
+            </Pressable>
           </View>
-          <View style={styles.liveCatalogActions}>
-            <View style={{ flex: 1 }}>
+        )}
+
+        <View style={styles.presets}>
+          {QUICK_LOGIN_PRESETS.map((preset) => {
+            const doc = preset.doctorId ? DOCTORS.find((d) => d.id === preset.doctorId) : undefined;
+            const imgSource = doc ? doc.photoUri : MEDIA.patients.azamat;
+            return (
               <LiquidGlassSurface
-                variant="accent"
-                radius={12}
-                accessibilityRole="button"
-                accessibilityLabel="Найти время приёма"
-                onPress={onOpenOnlineAvailability}
-              >
-                <View style={styles.liveBtnInner}>
-                  <Ionicons name="calendar-outline" size={16} color={CARBON_THEME.accentTextOnWhite} />
-                  <Text style={styles.liveBtnDarkText}>Найти время приёма</Text>
-                </View>
-              </LiquidGlassSurface>
-            </View>
-            <View style={{ flex: 1 }}>
-              <LiquidGlassSurface
+                key={preset.id}
                 variant="glass"
-                radius={12}
+                radius={16}
                 accessibilityRole="button"
-                accessibilityLabel="Открыть каталог услуг"
-                onPress={onOpenCatalog}
+                accessibilityLabel={preset.title}
+                disabled={!storageReady}
+                onPress={() => onQuickLogin(preset)}
               >
-                <View style={styles.liveBtnInner}>
-                  <Ionicons name="medical-outline" size={16} color={CARBON_THEME.textPrimary} />
-                  <Text style={styles.liveBtnLightText}>Каталог услуг</Text>
+                <View style={styles.presetInner}>
+                  <SmartAvatar size={36} source={imgSource} name={preset.title} />
+                  <View style={styles.presetBody}>
+                    <Text style={styles.presetTitle} numberOfLines={1}>
+                      {preset.title}
+                    </Text>
+                    <Text style={styles.presetSub} numberOfLines={1}>
+                      {preset.subtitle}
+                    </Text>
+                  </View>
+                  <StatusBadge
+                    label={preset.badge}
+                    variant={preset.allowedClinics.length === 1 ? 'warning' : 'success'}
+                  />
                 </View>
               </LiquidGlassSurface>
-            </View>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Совместная проверка по коду"
-            onPress={onOpenShared}
-            style={styles.sharedLink}
-          >
-            <Ionicons name="sync-outline" size={15} color={CARBON_THEME.textSecondary} />
-            <Text style={styles.sharedLinkText}>Совместная проверка по коду</Text>
-          </Pressable>
-          {onOpenTestVisit && <Pressable accessibilityRole="button" onPress={onOpenTestVisit} style={styles.sharedLink}>
-            <Text style={styles.sharedLinkText}>Проверить контрольный визит MyDoc</Text>
-          </Pressable>}
+            );
+          })}
         </View>
-      </LiquidGlassSurface>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Совместная проверка по коду"
+          onPress={onOpenShared}
+          style={styles.sharedLink}
+        >
+          <Ionicons name="sync-outline" size={15} color={CARBON_THEME.textSecondary} />
+          <Text style={styles.sharedLinkText}>Совместная проверка по коду (учебная БД)</Text>
+        </Pressable>
+      </View>}
     </ScrollView>
   );
 }
@@ -221,6 +229,13 @@ const styles = StyleSheet.create({
   },
   quickHeading: {
     ...TYPOGRAPHY.sectionTitle,
+    fontSize: 15,
+  },
+  secondarySection: {
+    gap: SPACING.sm,
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: CARBON_THEME.divider,
   },
   presets: {
     gap: SPACING.sm,
@@ -247,41 +262,9 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.caption,
     color: CARBON_THEME.textSecondary,
   },
-  liveCatalogInner: {
-    padding: SPACING.lg,
-    gap: SPACING.md,
-  },
-  liveCatalogHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  liveCatalogTitle: {
-    ...TYPOGRAPHY.cardTitle,
-  },
-  liveCatalogActions: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
-  },
-  liveBtnInner: {
-    height: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: SPACING.sm,
-  },
-  liveBtnDarkText: {
-    fontFamily: FONTS.semibold,
-    fontSize: 12,
-    fontWeight: '600',
-    color: CARBON_THEME.accentTextOnWhite,
-  },
-  liveBtnLightText: {
-    fontFamily: FONTS.semibold,
-    fontSize: 12,
-    fontWeight: '600',
-    color: CARBON_THEME.textPrimary,
+  loginTitle: {
+    ...TYPOGRAPHY.heroTitle,
+    marginTop: SPACING.md,
   },
   sharedLink: {
     flexDirection: 'row',

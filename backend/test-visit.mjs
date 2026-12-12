@@ -172,7 +172,17 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
       }
       const selected = query.size ? visits.get(Number(query.get('appointmentId'))) : visits.get(appointmentId);
       if (query.size && (query.size !== 2 || query.get('branchId') !== String(branchId) ||
-          !selected || query.get('appointmentId') !== String(selected.appointmentId))) return json(403, { status: 'forbidden' });
+          !validId(Number(query.get('appointmentId'))) ||
+          query.get('appointmentId') !== String(Number(query.get('appointmentId'))))) return json(403, { status: 'forbidden' });
+      if (!selected) {
+        if (!bookingAccess || url !== path) return json(403, { status: 'forbidden' });
+        try {
+          const confirmed = await booking.details(access, Number(query.get('appointmentId')));
+          return confirmed ? json(200, { status: 'confirmed', ...confirmed,
+            journalCost: myDocPrice(confirmed.journalCost), role, protocol: { fields: null, revision: 0 } }) :
+            json(403, { status: 'forbidden' });
+        } catch { return json(503, { status: 'unavailable' }); }
+      }
       if (url === contextPath && (!scheduleEnabled || !query.size)) return json(403, { status: 'forbidden' });
       const protocolKey = [branchId, selected.appointmentId, patientId];
       let draft;

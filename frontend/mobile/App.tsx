@@ -14,7 +14,7 @@ import {
 import type { Clinic, Visit } from './demo';
 import { loadDemoVisits, persistDemoVisits } from './demo-storage';
 import { CatalogScreen, CatalogServices, CatalogStaff, CatalogWindows } from './catalog-screen';
-import type { CatalogBranch } from './catalog-screen';
+import type { BookingDraft, CatalogBranch } from './catalog-screen';
 import { Action, Page, ui } from './ui';
 import { useAppNavigation } from './app-navigation';
 import { DemoProtocolConflict, fetchSharedDemo, SharedDemoAccess } from './shared-demo';
@@ -24,7 +24,8 @@ import type { Role, RoleTab } from './role-tabs';
 import { ClinicSwitcherSheet, LiquidLightField } from './src/components/ui';
 import type { ClinicId, LabResult, QuickLoginPreset, ServiceCategoryId } from './src/data/clinicalData';
 import { AuthScreen } from './src/screens/AuthScreen';
-import { TestVisit, testVisitEnabled, type TestVisitSession } from './test-visit';
+import { TestVisitDetails, testVisitEnabled, type TestVisitSession } from './test-visit';
+import { MyDocCabinet, useMyDocCabinet, type CabinetRecordTab } from './mydoc-cabinet';
 import { MyDocPayments } from './mydoc-payments';
 import { PatientHomeScreen } from './src/screens/PatientHomeScreen';
 import { BookingScreen } from './src/screens/BookingScreen';
@@ -36,9 +37,9 @@ import { DoctorPatientsScreen } from './src/screens/DoctorPatientsScreen';
 import { VisitDetailsScreen } from './src/screens/VisitDetailsScreen';
 
 type Route =
-  | { screen: 'auth' | 'shared' | 'test-visit' | 'patients' | 'profile' | 'demo-billing' | 'mydoc-payments' | 'catalog' | 'catalog-online' }
+  | { screen: 'auth' | 'shared' | 'visits' | 'mydoc-card' | 'mydoc-limits' | 'patients' | 'profile' | 'demo-billing' | 'mydoc-payments' | 'catalog' | 'catalog-online' }
   | { screen: 'test-visit-details'; appointmentId?: number }
-  | { screen: 'dashboard'; role: Role; sharedCode?: string; myDoc?: boolean; refresh?: boolean }
+  | { screen: 'dashboard'; role: Role; sharedCode?: string; myDoc?: boolean }
   | { screen: 'documents'; initialTab?: MedicalRecordTab; selectedLab?: LabResult }
   | { screen: 'visit'; id: string }
   | { screen: 'booking'; categoryId?: ServiceCategoryId; doctorId?: string; rescheduleVisit?: Visit }
@@ -48,7 +49,7 @@ type Route =
   | { screen: 'catalog-review'; branch: CatalogBranch; service: CatalogBranch; staff: CatalogBranch; day: string; time: string };
 
 export default function App({ bookingSession }: { bookingSession?: string }) {
-  const { routes, go, replace, reset, back, finishFlow, setDraftDirty } = useAppNavigation<Route>({ screen: 'auth' });
+  const { routes, go, replace, reset, back, finishFlow, setDraftDirty, leaveDraft } = useAppNavigation<Route>({ screen: 'auth' });
   const [selectedClinic, setClinic] = useState<Clinic>(clinics[0]);
   const [doctorId, setDoctorId] = useState<string>('ahmetov');
   const [allowedClinics, setAllowedClinics] = useState<readonly ClinicId[]>(['north', 'city']);
@@ -57,6 +58,10 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
   const [localVisits, setLocalVisits] = useState<readonly Visit[]>([]);
   const [shared, setShared] = useState<(DemoSnapshot & { code: string })>();
   const [testVisitSession, setTestVisitSession] = useState<TestVisitSession>();
+  const [scheduleDay, setScheduleDay] = useState('');
+  const [recordTab, setRecordTab] = useState<CabinetRecordTab>('protocols');
+  const [bookingDraft, setBookingDraft] = useState<BookingDraft & { selection: string }>();
+  const connected = useMyDocCabinet(testVisitSession);
   const [storage, setStorage] = useState<'loading' | 'ready' | 'error'>('loading');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
@@ -167,9 +172,27 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
   function handleLogout() {
     setShared(undefined);
     setTestVisitSession(undefined);
+    setBookingDraft(undefined);
+    setScheduleDay('');
+    setRecordTab('protocols');
     setSaveError(false);
     setRefreshError(false);
     reset({ screen: 'auth' });
+  }
+
+  function selectConnectedTab(tab: RoleTab) {
+    if (!dashboard) return;
+    leaveDraft(() => {
+      if (tab === 'dashboard') {
+        if (route !== dashboard) reset(dashboard);
+      } else if (route === dashboard) {
+        go({ screen: tab } as Route);
+      } else if (routes.length === 2) {
+        replace({ screen: tab } as Route);
+      } else {
+        finishFlow(route, routes.indexOf(dashboard), { screen: tab } as Route);
+      }
+    });
   }
 
   function withTabs(selected: RoleTab, content: ReactNode) {
@@ -178,8 +201,9 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
         <RoleTabs
           role={role}
           selected={selected}
-          source={myDocCabinet ? 'Тестовый доступ · данные MyDoc' : undefined}
+          source={myDocCabinet ? 'MyDoc · тестовый доступ' : undefined}
           onTab={(tab) => {
+            if (myDocCabinet) { selectConnectedTab(tab); return; }
             if (tab === selected) return;
             if (tab === 'dashboard') {
               back();
@@ -204,11 +228,20 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
     );
   }
 
-  function myDocPanel(section: 'visits' | 'documents' | 'patients', refreshOnMount = true) {
-    return <TestVisit key={section} section={section} session={testVisitSession}
-      bottomTabs refreshOnMount={refreshOnMount} onOpen={setTestVisitSession}
-      onCatalog={() => go({ screen: 'catalog-online' })}
-      onDetails={(appointmentId) => go({ screen: 'test-visit-details', appointmentId })} />;
+  function myDocPanel(section: Parameters<typeof MyDocCabinet>[0]['section']) {
+    if (!testVisitSession) return null;
+    return <MyDocCabinet key={section} section={section} session={testVisitSession} data={connected}
+      scheduleDay={scheduleDay} onScheduleDay={setScheduleDay} recordTab={recordTab} onRecordTab={setRecordTab}
+      onBooking={() => selectConnectedTab('booking')} onVisits={() => selectConnectedTab('visits')}
+      onRecords={() => selectConnectedTab('documents')} onPayments={() => go({ screen: 'mydoc-payments' })}
+      onOpenVisit={({ appointmentId }) => go({ screen: 'test-visit-details', appointmentId })}
+      onCard={() => go({ screen: 'mydoc-card' })} onLimits={() => go({ screen: 'mydoc-limits' })}
+      onLogout={handleLogout} onBack={back} />;
+  }
+
+  function keepDraftFor(...ids: number[]) {
+    const prefix = ids.join('/');
+    setBookingDraft((draft) => draft?.selection === prefix || draft?.selection.startsWith(prefix + '/') ? draft : undefined);
   }
 
   if ((sharedCode && !activeShared) || (myDocCabinet && !testVisitSession)) {
@@ -231,19 +264,17 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
           onOpenCatalog={() => go({ screen: 'catalog' })}
           onOpenOnlineAvailability={() => go({ screen: 'catalog-online' })}
           onOpenShared={() => go({ screen: 'shared' })}
-          onOpenTestVisit={testVisitEnabled ? () => go({ screen: 'test-visit' }) : undefined}
+          onMyDocLogin={testVisitEnabled ? (session) => {
+            setTestVisitSession(session);
+            reset({ screen: 'dashboard', role: session.receipt.role, myDoc: true });
+          } : undefined}
         />
       );
 
-    case 'test-visit':
     case 'test-visit-details':
-      return <TestVisit key={route.screen === 'test-visit-details' ? route.screen + (route.appointmentId ?? '') : route.screen}
-        appointmentId={route.screen === 'test-visit-details' ? route.appointmentId : undefined} onBack={back} session={testVisitSession}
-        detail={route.screen === 'test-visit-details'} onOpen={(session) => {
-          setTestVisitSession(session);
-          if (route.screen === 'test-visit') reset({ screen: 'dashboard', role: session.receipt.role, myDoc: true });
-        }}
-        onCatalog={() => go({ screen: 'catalog-online' })} onDetails={(appointmentId) => go({ screen: 'test-visit-details', appointmentId })} />;
+      return testVisitSession && <TestVisitDetails key={route.appointmentId ?? testVisitSession.receipt.appointmentId}
+        appointmentId={route.appointmentId ?? testVisitSession.receipt.appointmentId} onBack={back}
+        session={testVisitSession} names={connected.names} onDraftDirty={setDraftDirty} onSaved={connected.refresh} />;
 
     case 'shared':
       return (
@@ -261,7 +292,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
       );
 
     case 'dashboard':
-      if (myDocCabinet) return withTabs('dashboard', myDocPanel('visits', route.refresh ?? false));
+      if (myDocCabinet) return withTabs('dashboard', myDocPanel(role === 'doctor' ? 'schedule' : 'home'));
       return withTabs(
         'dashboard',
         role === 'patient' ? (
@@ -304,7 +335,10 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
 
     case 'booking': {
       if (myDocCabinet) return withTabs('booking', <CatalogScreen onBack={back} forAvailability bottomTabs
-        onBranch={(branch) => go({ screen: 'catalog-services', branch, online: true })} />);
+        onBranch={(branch) => {
+          keepDraftFor(branch.id);
+          go({ screen: 'catalog-services', branch, online: true });
+        }} />);
       return (
         <>
           <BookingScreen
@@ -361,16 +395,18 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
       );
     }
 
+    case 'visits':
     case 'documents':
-      if (myDocCabinet) return withTabs('documents', myDocPanel('documents'));
+      if (myDocCabinet) return withTabs(route.screen, myDocPanel(route.screen));
       return withTabs(
-        'documents',
+        route.screen,
         <MedicalRecordScreen
+          key={route.screen}
           clinic={clinic}
           visits={clinicVisits}
-          initialTab={route.initialTab}
-          selectedLab={route.selectedLab}
-          onClearSelectedLab={() => replace({ screen: 'documents', initialTab: route.initialTab })}
+          initialTab={route.screen === 'documents' ? route.initialTab : 'visits'}
+          selectedLab={route.screen === 'documents' ? route.selectedLab : undefined}
+          onClearSelectedLab={() => replace({ screen: 'documents', initialTab: route.screen === 'documents' ? route.initialTab : undefined })}
           onOpenClinicSwitcher={() => setClinicSheetOpen(true)}
           onOpenVisit={(id) => go({ screen: 'visit', id })}
           onStartBooking={role === 'patient' ? () => go({ screen: 'booking' }) : undefined}
@@ -391,14 +427,12 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
         />,
       );
 
+    case 'mydoc-card':
+      return myDocPanel('card');
+    case 'mydoc-limits':
+      return myDocPanel('limits');
     case 'profile':
-      if (myDocCabinet) return withTabs('profile', <Page title="Профиль" badge="Тестовый стенд MyDoc" bottomTabs>
-        <Text style={ui.body}>{role === 'doctor' ? 'Тестовый доступ врача' : 'Тестовый доступ пациента'}</Text>
-        <Text style={ui.muted}>По коду доступны только согласованные визиты тестовой карты. Личный вход MyDoc через API пока недоступен.</Text>
-        {role === 'patient' && <Action label="История платежей MyDoc" onPress={() => go({ screen: 'mydoc-payments' })} />}
-        <Text style={ui.muted}>Онлайн-оплата, бонусы и уведомления для этого доступа не подключены.</Text>
-        <Action label="Выйти" onPress={handleLogout} />
-      </Page>);
+      if (myDocCabinet) return withTabs('profile', myDocPanel('profile'));
       return withTabs(
         'profile',
         <ProfileScreen
@@ -410,7 +444,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
           onOpenClinicSwitcher={() => setClinicSheetOpen(true)}
           onOpenShared={() => go({ screen: 'shared' })}
           onOpenBilling={() => go({ screen: 'demo-billing' })}
-          onOpenMyDoc={testVisitEnabled ? () => go({ screen: 'test-visit' }) : undefined}
+          onOpenMyDoc={testVisitEnabled ? handleLogout : undefined}
           onLogout={handleLogout}
         />,
       );
@@ -483,9 +517,13 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
           key={route.branch.id + ':' + !!route.online}
           branch={route.branch}
           online={route.online}
+          bottomTabs={myDocCabinet}
           onBack={back}
           onOnline={() => go({ screen: 'catalog-services', branch: route.branch, online: true })}
-          onService={(service) => go({ screen: 'catalog-staff', branch: route.branch, service })}
+          onService={(service) => {
+            if (myDocCabinet) keepDraftFor(route.branch.id, service.id);
+            go({ screen: 'catalog-staff', branch: route.branch, service });
+          }}
         />
       );
 
@@ -494,36 +532,51 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
         <CatalogStaff
           branch={route.branch}
           service={route.service}
+          bottomTabs={myDocCabinet}
           onBack={back}
-          onStaff={(staff) =>
-            go({ screen: 'catalog-windows', branch: route.branch, service: route.service, staff })
-          }
+          onStaff={(staff) => {
+            if (myDocCabinet) keepDraftFor(route.branch.id, route.service.id, staff.id);
+            go({ screen: 'catalog-windows', branch: route.branch, service: route.service, staff });
+          }}
         />
       );
 
     case 'catalog-windows':
-    case 'catalog-review':
+    case 'catalog-review': {
+      const selection = [route.branch.id, route.service.id, route.staff.id].join('/');
       return (
         <CatalogWindows
           branch={route.branch}
           service={route.service}
           staff={route.staff}
+          bottomTabs={myDocCabinet}
+          draft={myDocCabinet && bookingDraft?.selection === selection ? bookingDraft : undefined}
+          onDraftChange={myDocCabinet ? (draft) => setBookingDraft({ ...draft, selection }) : undefined}
           bookingSession={bookingSession}
           testReceipt={testVisitSession?.receipt}
           testBooking={testVisitSession?.receipt.booking}
           testBookingCode={testVisitSession?.receipt.booking ? testVisitSession.code : undefined}
-          onOpenTestVisit={() => go({ screen: 'test-visit-details' })}
+          onOpenTestVisit={testVisitSession ? () => go({ screen: 'test-visit-details' }) : undefined}
           onOpenVisits={() => {
-            if (myDocCabinet) reset({ screen: 'dashboard', role, myDoc: true, refresh: true });
-            else go({ screen: 'test-visit' });
+            if (myDocCabinet) { connected.refresh(); selectConnectedTab('visits'); }
           }}
+          onOpenVisit={myDocCabinet ? (appointmentId) => {
+            connected.refresh();
+            go({ screen: 'test-visit-details', appointmentId });
+          } : undefined}
           review={route.screen === 'catalog-review' ? route : undefined}
           onBack={back}
           onReview={(day, time) => go({ ...route, screen: 'catalog-review', day, time })}
         />
       );
+    }
   }
   }
 
-  return <LiquidLightField>{renderScreen()}</LiquidLightField>;
+  const activeTab = [...routes].reverse().find(({ screen }) =>
+    ['booking', 'visits', 'documents', 'patients', 'profile'].includes(screen));
+  const content = renderScreen();
+  const nestedConnected = myDocCabinet && ['catalog-services', 'catalog-staff', 'catalog-windows', 'catalog-review',
+    'test-visit-details', 'mydoc-payments', 'mydoc-card', 'mydoc-limits'].includes(route.screen);
+  return <LiquidLightField>{nestedConnected ? withTabs((activeTab?.screen ?? 'dashboard') as RoleTab, content) : content}</LiquidLightField>;
 }
