@@ -23,6 +23,7 @@ export async function loadDemoVisits(): Promise<Visit[]> {
       item.id !== demoVisitId(clinic.id, day, item.time) ||
       ids.has(item.id) ||
       (item.protocol !== undefined && typeof item.protocol !== 'string') ||
+      (item.completed !== undefined && typeof item.completed !== 'boolean') ||
       (item.patientName !== undefined && typeof item.patientName !== 'string') ||
       (item.serviceId !== undefined && typeof item.serviceId !== 'string') ||
       (item.doctorId !== undefined && typeof item.doctorId !== 'string')
@@ -40,6 +41,7 @@ export async function loadDemoVisits(): Promise<Visit[]> {
       doctorId: item.doctorId,
       protocol: item.protocol,
       protocolFields,
+      completed: item.completed,
     });
   }
   return visits;

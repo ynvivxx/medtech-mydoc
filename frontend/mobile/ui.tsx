@@ -82,9 +82,10 @@ export function PageHeader({ title, subtitle, badge, onBack }: PageHeaderProps) 
   );
 }
 
-export function Page({ children, badge = 'Учебный режим', ...header }: PageHeaderProps & { children: ReactNode }) {
+export function Page({ children, badge = 'Учебный режим', bottomTabs, ...header }: PageHeaderProps & { children: ReactNode; bottomTabs?: boolean }) {
   return (
-    <ScrollView style={ui.screen} contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
+    <ScrollView style={ui.screen} contentContainerStyle={[ui.content, bottomTabs && { paddingBottom: 100 }]}
+      keyboardShouldPersistTaps="handled">
       <PageHeader {...header} badge={badge} />
       {children}
     </ScrollView>

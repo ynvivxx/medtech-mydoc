@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   compareDemoVisits,
   formatShortDemoDay,
+  isUpcomingDemoVisit,
   visitProtocol,
   type Clinic,
   type Visit,
@@ -48,7 +49,7 @@ export function DoctorScheduleScreen({
   const visibleVisits =
     selectedDay === 'all' ? sorted : sorted.filter((v) => v.day === selectedDay);
 
-  const firstPendingId = visibleVisits.find((v) => !visitProtocol(v) && v.patientName !== 'Свободное окно')?.id;
+  const firstPendingId = visibleVisits.find((v) => isUpcomingDemoVisit(v) && v.patientName !== 'Свободное окно')?.id;
 
   return (
     <View style={styles.container}>
@@ -153,6 +154,8 @@ export function DoctorScheduleScreen({
         }
         renderItem={({ item: visit, index }) => {
           const hasProtocol = !!visitProtocol(visit);
+          const status = hasProtocol ? 'Протокол готов' : visit.completed ? 'Завершён' :
+            isUpcomingDemoVisit(visit) ? 'Ожидает приёма' : 'Время прошло';
           const isFreeSlot = visit.patientName === 'Свободное окно';
           const patientLabel = visit.patientName ?? PRIMARY_PATIENT.fullName;
           const srv = getServiceById(visit.serviceId);
@@ -190,7 +193,7 @@ export function DoctorScheduleScreen({
                     variant="glass"
                     radius={20}
                     accessibilityRole="button"
-                    accessibilityLabel={`${visit.time}, ${patientLabel}, ${srv.title}, ${hasProtocol ? 'Протокол готов' : 'Ожидает приёма'}`}
+                    accessibilityLabel={`${visit.time}, ${patientLabel}, ${srv.title}, ${status}`}
                     onPress={() => onOpenVisit(visit.id)}
                   >
                     <View style={styles.visitInner}>
@@ -213,8 +216,8 @@ export function DoctorScheduleScreen({
 
                       <View style={styles.visitBottom}>
                         <StatusBadge
-                          label={hasProtocol ? 'Протокол готов' : 'Ожидает приёма'}
-                          variant={hasProtocol ? 'success' : 'warning'}
+                          label={status}
+                          variant={hasProtocol || visit.completed ? 'success' : 'warning'}
                         />
                         <Text style={styles.durationText}>{srv.durationMinutes} мин</Text>
                       </View>

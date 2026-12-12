@@ -7,6 +7,10 @@ on:
         description: Public HTTPS URL of the review server
         required: true
         type: string
+      test_cabinet:
+        description: Show the code-protected test MyDoc cabinet
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -20,6 +24,7 @@ jobs:
         working-directory: frontend/mobile
     env:
       EXPO_PUBLIC_CATALOG_URL: ${{ inputs.catalog_url }}
+      EXPO_PUBLIC_MYDOC_TEST_VISIT: ${{ inputs.test_cabinet && '1' || '0' }}
       EXPO_NO_TELEMETRY: '1'
     steps:
       - uses: actions/checkout@v7
@@ -44,6 +49,11 @@ jobs:
             if (!response.ok) throw new Error("Catalogue HTTP " + response.status);
             const body = await response.json();
             if (!Array.isArray(body.branches) || !body.branches.length) throw new Error("No clinics visible from runner");
+            if (process.env.EXPO_PUBLIC_MYDOC_TEST_VISIT === "1") {
+              url.pathname = url.pathname.replace(/\/api\/branches$/, "/api/booking/test-visit");
+              const access = await fetch(url, { signal: AbortSignal.timeout(20000), redirect: "error" });
+              if (access.status !== 401) throw new Error("The test cabinet must be available and require its access code");
+            }
           '
       - run: npm ci
       - run: npx tsc --noEmit

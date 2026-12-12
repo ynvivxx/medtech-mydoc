@@ -54,6 +54,26 @@ test('проверяет доступ, собирает страницы, пер
   ]);
 });
 
+test('передаёт базовую цену, диапазон и цену у врача без внутренних сумм', async (t) => {
+  const { url } = await start(t, [
+    success([{ id: 4, name: 'Филиал' }]),
+    success([{ id: 10, name: 'Услуга', branch_id: 4, cost: '15000.00', solary_cost: 42 }]),
+    success({ services: [{ id: 10, name: 'Услуга', branch_id: 4, cost: 15000, minCost: 0, maxCost: 15000 },
+      { id: 11, name: 'Другая услуга', branch_id: 4, cost: null, minCost: 700, maxCost: 600 }] }),
+    success([{ id: 12, fullname: 'Доктор', cost: '10000.50' }, { id: 13, fullname: 'Врач без цены', cost: '' }]),
+  ]);
+  const root = url + '/api/branches/4/';
+  assert.deepEqual((await (await fetch(root + 'services')).json()).services,
+    [{ id: 10, name: 'Услуга', branchId: 4, cost: 15000 }]);
+  assert.deepEqual((await (await fetch(root + 'online-services')).json()).services, [
+    { id: 10, name: 'Услуга', branchId: 4, cost: 15000, minCost: 0, maxCost: 15000 },
+    { id: 11, name: 'Другая услуга', branchId: 4 },
+  ]);
+  const { staff } = await (await fetch(root + 'online-services/10/staff')).json();
+  assert.equal(staff[0].cost, 10000.5);
+  assert.equal(Object.hasOwn(staff[1], 'cost'), false);
+});
+
 test('не принимает услугу другого филиала и повторяет запрос после ошибки', async (t) => {
   const { url } = await start(t, [
     success([{ id: 4, name: 'Филиал' }]),

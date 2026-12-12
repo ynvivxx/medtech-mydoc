@@ -56,6 +56,7 @@ export type Visit = {
   protocol?: string;
   protocolFields?: DemoProtocol;
   revision?: number;
+  completed?: boolean;
 };
 
 export function isDemoDay(day: unknown): day is string {
@@ -87,7 +88,12 @@ export function demoVisitStart(visit: Pick<Visit, 'day' | 'time'>) {
 }
 
 export function isUpcomingDemoVisit(visit: Visit, now = Date.now()) {
-  return !visitProtocol(visit) && demoVisitStart(visit) > now;
+  return !visit.completed && !visitProtocol(visit) && demoVisitStart(visit) > now;
+}
+
+export function completeDemoVisit(visits: readonly Visit[], clinic: Clinic, visitId: string) {
+  return visits.map((visit) => visit.id === visitId && visit.clinicId === clinic.id
+    ? { ...visit, completed: true } : visit);
 }
 
 export function compareDemoVisits(left: Visit, right: Visit) {

@@ -13,7 +13,6 @@ import {
 import {
   CLINIC_META,
   DOCTORS,
-  INITIAL_NOTIFICATIONS,
   LAB_RESULTS,
   PRIMARY_PATIENT,
   SERVICE_CATEGORIES,
@@ -82,6 +81,7 @@ export function PatientHomeScreen({
   onOpenRecords,
   onOpenLabResult,
   onRefreshSync,
+  onOpenMyDoc,
   syncing,
   syncError,
 }: {
@@ -95,6 +95,7 @@ export function PatientHomeScreen({
   onOpenRecords: (tab?: 'visits' | 'protocols' | 'labs') => void;
   onOpenLabResult: (lab: LabResult) => void;
   onRefreshSync?: () => void;
+  onOpenMyDoc?: () => void;
   syncing?: boolean;
   syncError?: boolean;
 }) {
@@ -103,7 +104,7 @@ export function PatientHomeScreen({
   const [cancelTarget, setCancelTarget] = useState<Visit | null>(null);
   const [cancelPending, setCancelPending] = useState(false);
   const [cancelError, setCancelError] = useState('');
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
+  const [readEvents, setReadEvents] = useState<ReadonlySet<string>>(new Set());
 
   const now = Date.now();
   const upcomingVisits = visits.filter((v) => isUpcomingDemoVisit(v, now)).sort(compareDemoVisits);
@@ -115,6 +116,14 @@ export function PatientHomeScreen({
     .sort((a, b) => compareDemoVisits(b, a))
     .slice(0, 2);
 
+  const notifications = [...visits].sort((a, b) => compareDemoVisits(b, a)).slice(0, 5).map((visit) => {
+    const protocol = visitProtocol(visit);
+    const state = protocol ? 'Учебный протокол доступен' : visit.completed ? 'Учебный приём завершён' :
+      isUpcomingDemoVisit(visit) ? 'Учебный приём запланирован' : 'Время учебного приёма прошло';
+    const id = [visit.id, visit.day, visit.time, visit.revision ?? 0, state].join('/');
+    return { id, visitId: visit.id, title: state, time: formatShortDemoDay(visit.day) + ' · ' + visit.time,
+      icon: protocol ? 'document-text-outline' as const : 'calendar-outline' as const, unread: !readEvents.has(id) };
+  });
   const unreadCount = notifications.filter((n) => n.unread).length;
   const clinicMeta = CLINIC_META[clinic.id];
 
@@ -272,6 +281,11 @@ export function PatientHomeScreen({
           </LiquidGlassSurface>
         )}
 
+        {onOpenMyDoc && <Pressable accessibilityRole="button" onPress={onOpenMyDoc} style={styles.syncRow}>
+          <Ionicons name="globe-outline" size={16} color={CARBON_THEME.textPrimary} />
+          <Text style={styles.syncText}>Открыть каталог MyDoc</Text>
+        </Pressable>}
+
         {/* Сетка направлений 2x2 */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
@@ -391,7 +405,7 @@ export function PatientHomeScreen({
                   );
                 })
               ) : (
-                LAB_RESULTS.slice(0, 2).map((lab, idx) => (
+                LAB_RESULTS.filter((lab) => lab.clinicId === clinic.id).slice(0, 2).map((lab, idx) => (
                   <Pressable
                     key={lab.id}
                     accessibilityRole="button"
@@ -438,18 +452,24 @@ export function PatientHomeScreen({
             <View style={styles.sheetInner}>
               <View style={styles.handle} />
               <View style={styles.sheetHeader}>
-                  <Text style={styles.sheetTitle}>Примеры уведомлений</Text>
+                  <Text style={styles.sheetTitle}>События учебных визитов</Text>
                 <Pressable
                   onPress={() => {
-                    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+                    setReadEvents((prev) => new Set([...prev, ...notifications.map(({ id }) => id)]));
                   }}
                 >
                   <Text style={styles.markReadText}>Прочитать все</Text>
                 </Pressable>
               </View>
-              <View style={styles.notifList}>
+              <Text style={styles.notifText}>События видны в приложении. WhatsApp и push-отправка не подключены.</Text>
+              <ScrollView style={styles.notifScroll} contentContainerStyle={styles.notifList}>
+                {notifications.length === 0 && <Text style={styles.notifText}>В этой клинике пока нет учебных событий.</Text>}
                 {notifications.map((item) => (
-                  <View key={item.id} style={[styles.notifRow, item.unread && styles.notifUnread]}>
+                  <Pressable key={item.id} accessibilityRole="button" onPress={() => {
+                    setReadEvents((prev) => new Set([...prev, item.id]));
+                    setNotifVisible(false);
+                    onOpenVisit(item.visitId);
+                  }} style={[styles.notifRow, item.unread && styles.notifUnread]}>
                     <View style={styles.notifIcon}>
                       <Ionicons name={item.icon} size={18} color={CARBON_THEME.textPrimary} />
                     </View>
@@ -458,11 +478,10 @@ export function PatientHomeScreen({
                         <Text style={styles.notifTitle}>{item.title}</Text>
                         <Text style={styles.notifTime}>{item.time}</Text>
                       </View>
-                      <Text style={styles.notifText}>{item.body}</Text>
                     </View>
-                  </View>
+                  </Pressable>
                 ))}
-              </View>
+              </ScrollView>
             </View>
           </LiquidGlassSurface>
         </View>
@@ -874,6 +893,7 @@ const styles = StyleSheet.create({
   notifList: {
     gap: SPACING.sm,
   },
+  notifScroll: { maxHeight: 320 },
   notifRow: {
     flexDirection: 'row',
     gap: SPACING.md,

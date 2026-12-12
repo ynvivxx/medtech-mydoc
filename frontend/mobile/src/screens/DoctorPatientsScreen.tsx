@@ -18,11 +18,13 @@ export function DoctorPatientsScreen({
   visits,
   onOpenClinicSwitcher,
   onOpenVisit,
+  onOpenRecords,
 }: {
   clinic: Clinic;
   visits: readonly Visit[];
   onOpenClinicSwitcher: () => void;
   onOpenVisit: (id: string) => void;
+  onOpenRecords: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
@@ -30,11 +32,12 @@ export function DoctorPatientsScreen({
   const clinicMeta = CLINIC_META[clinic.id];
 
   const normalized = query.trim().toLowerCase();
+  const visiblePatient = selectedPatient?.clinicIds.includes(clinic.id) ? selectedPatient : null;
   const filtered = CLINIC_PATIENTS.filter(
-    (p) =>
+    (p) => p.clinicIds.includes(clinic.id) && (
       !normalized ||
       p.fullName.toLowerCase().includes(normalized) ||
-      p.iin.includes(normalized),
+      p.iin.toLowerCase().includes(normalized)),
   );
 
   return (
@@ -46,15 +49,15 @@ export function DoctorPatientsScreen({
       >
         <View style={styles.topBarInner}>
           <View style={styles.topRow}>
-            <Text style={styles.screenTitle}>Пациенты</Text>
+            <Text style={styles.screenTitle}>Учебные карты</Text>
             <ClinicSelectorPill clinicName={clinicMeta.name} onPress={onOpenClinicSwitcher} />
           </View>
 
           <View style={styles.searchBox}>
             <Ionicons name="search-outline" size={18} color={LIQUID_THEME.textSecondary} />
             <TextInput
-              accessibilityLabel="Поиск по ФИО или ИИН"
-              placeholder="Поиск по ФИО или ИИН"
+              accessibilityLabel="Поиск по имени или коду карты"
+              placeholder="Поиск по имени или коду карты"
               placeholderTextColor={LIQUID_THEME.textMuted}
               value={query}
               onChangeText={setQuery}
@@ -96,7 +99,7 @@ export function DoctorPatientsScreen({
                     {patient.fullName}
                   </Text>
                   <Text style={styles.cardSecondary} numberOfLines={1}>
-                    {patient.age} года · ИИН {patient.iin}
+                    {patient.age} года · {patient.iin}
                   </Text>
                   <Text style={styles.cardMeta} numberOfLines={1}>
                     {patient.diagnosis}
@@ -117,7 +120,7 @@ export function DoctorPatientsScreen({
 
       {/* Карточка пациента */}
       <Modal
-        visible={!!selectedPatient}
+        visible={!!visiblePatient}
         transparent
         animationType="slide"
         onRequestClose={() => setSelectedPatient(null)}
@@ -131,14 +134,13 @@ export function DoctorPatientsScreen({
           >
             <View style={styles.sheetInner}>
               <View style={styles.handle} />
-              {selectedPatient && (
+              {visiblePatient && (
                 <>
                   <View style={styles.sheetHeader}>
                     <View style={styles.sheetTitleCol}>
-                      <Text style={styles.sheetTitle}>{selectedPatient.fullName}</Text>
+                      <Text style={styles.sheetTitle}>{visiblePatient.fullName}</Text>
                       <Text style={styles.cardSecondary}>
-                        Дата рождения: {selectedPatient.birthDate} ({selectedPatient.age} года) · ИИН{' '}
-                        {selectedPatient.iin}
+                        Учебная карта {visiblePatient.iin} · {visiblePatient.birthDate}
                       </Text>
                     </View>
                     <Pressable onPress={() => setSelectedPatient(null)} style={styles.closeIconBtn}>
@@ -149,23 +151,28 @@ export function DoctorPatientsScreen({
                   <View style={styles.infoGrid}>
                     <View style={styles.infoCell}>
                       <Text style={styles.infoLabel}>Группа крови</Text>
-                      <Text style={styles.infoValue}>{selectedPatient.bloodType}</Text>
+                      <Text style={styles.infoValue}>{visiblePatient.bloodType}</Text>
                     </View>
                     <View style={styles.infoCell}>
                       <Text style={styles.infoLabel}>Телефон</Text>
-                      <Text style={styles.infoValue}>{selectedPatient.phone}</Text>
+                      <Text style={styles.infoValue}>{visiblePatient.phone}</Text>
                     </View>
                   </View>
 
                   <View style={styles.allergyBox}>
                     <Ionicons name="alert-circle-outline" size={16} color={LIQUID_THEME.warningText} />
                     <Text style={styles.allergyText}>
-                      Аллергоанамнез: {selectedPatient.allergies}
+                      Учебный аллергоанамнез: {visiblePatient.allergies}
                     </Text>
                   </View>
 
                   <Text style={styles.subHeading}>Визиты в {clinicMeta.name}</Text>
-                  {selectedPatient.id === PRIMARY_PATIENT.id && visits.length > 0 ? (
+                  {visiblePatient.id === PRIMARY_PATIENT.id && <Pressable accessibilityRole="button" style={styles.visitRow}
+                    onPress={() => { setSelectedPatient(null); onOpenRecords(); }}>
+                    <Text style={styles.visitRowTitle}>Учебные анализы и материалы</Text>
+                    <Ionicons name="chevron-forward" size={16} color={LIQUID_THEME.textMuted} />
+                  </Pressable>}
+                  {visiblePatient.id === PRIMARY_PATIENT.id && visits.length > 0 ? (
                     <View style={styles.visitList}>
                       {visits.slice(0, 4).map((v) => {
                         const srv = getServiceById(v.serviceId);
@@ -187,8 +194,8 @@ export function DoctorPatientsScreen({
                               </Text>
                             </View>
                             <StatusBadge
-                              label={hasProto ? 'Протокол готов' : 'Ожидает'}
-                              variant={hasProto ? 'success' : 'warning'}
+                              label={hasProto ? 'Протокол готов' : v.completed ? 'Завершён' : 'Без протокола'}
+                              variant={hasProto || v.completed ? 'success' : 'warning'}
                             />
                           </Pressable>
                         );
@@ -196,7 +203,7 @@ export function DoctorPatientsScreen({
                     </View>
                   ) : (
                     <Text style={styles.noVisitsText}>
-                      Последнее обращение: {selectedPatient.lastVisit} · {selectedPatient.diagnosis}
+                      Здесь пока нет сохранённых учебных визитов.
                     </Text>
                   )}
                 </>

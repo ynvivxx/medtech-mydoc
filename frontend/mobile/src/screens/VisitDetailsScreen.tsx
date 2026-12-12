@@ -27,12 +27,6 @@ import { exportDemoProtocol } from '../../protocol-export';
 import { openDemoCalendar } from '../../demo-calendar';
 import { FONTS, LIQUID_THEME, RADIUS, SPACING, TYPOGRAPHY } from '../theme/tokens';
 
-const QUICK_CHIPS = [
-  'Состояние удовлетворительное, АД 120/80 мм рт. ст.',
-  'Обильное тёплое питьё, контроль температуры.',
-  'Повторный осмотр через 3 дня.',
-] as const;
-
 export function VisitDetailsScreen({
   role,
   clinic,
@@ -40,6 +34,7 @@ export function VisitDetailsScreen({
   history,
   saving,
   onSave,
+  onComplete,
   onReload,
   onHistory,
   onBack,
@@ -51,6 +46,7 @@ export function VisitDetailsScreen({
   history: readonly Visit[];
   saving: boolean;
   onSave: (draft: DemoProtocol, revision?: number) => Promise<boolean | 'conflict'>;
+  onComplete: () => Promise<boolean | 'conflict'>;
   onReload?: () => Promise<boolean>;
   onHistory: (id: string) => void;
   onBack: () => void;
@@ -68,6 +64,8 @@ export function VisitDetailsScreen({
   const [openingCalendar, setOpeningCalendar] = useState(false);
   const [calendarError, setCalendarError] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [completeError, setCompleteError] = useState(false);
 
   const isDoctor = role === 'doctor';
   const saved = visitProtocol(visit);
@@ -107,8 +105,8 @@ export function VisitDetailsScreen({
             </Text>
           </View>
           <StatusBadge
-            label={saved ? 'Протокол готов' : upcoming ? 'Запланирован' : 'Завершён'}
-            variant={saved ? 'success' : upcoming ? 'warning' : 'info'}
+            label={saved ? 'Протокол готов' : visit.completed ? 'Завершён' : upcoming ? 'Запланирован' : 'Время прошло'}
+            variant={saved || visit.completed ? 'success' : upcoming ? 'warning' : 'info'}
           />
         </View>
       </LiquidGlassSurface>
@@ -148,9 +146,24 @@ export function VisitDetailsScreen({
               </Text>
             </View>
 
+            {isDoctor && !saved && !visit.completed && !editing && <LiquidGlassSurface variant="glass" radius={12}
+              accessibilityRole="button" disabled={saving || completing} onPress={async () => {
+                setCompleting(true);
+                setCompleteError(false);
+                try { setCompleteError(await onComplete() !== true); } finally { setCompleting(false); }
+              }}>
+              <View style={styles.secondaryBtnInner}><Text style={styles.secondaryBtnText}>
+                {completing ? 'Сохраняем статус…' : 'Завершить учебный приём'}
+              </Text></View>
+            </LiquidGlassSurface>}
+            {completeError && !visit.completed && <Text accessibilityRole="alert" style={styles.mutedText}>
+              Не удалось сохранить статус. Обновите визит и повторите проверку.
+            </Text>}
+
             {!isDoctor && !upcoming && !saved && (
               <Text style={styles.mutedText}>
-                Время приёма прошло. Ожидается публикация протокола врачом.
+                {visit.completed ? 'Врач завершил учебный приём. Протокол ещё не добавлен.' :
+                  'Время приёма прошло. Протокол ещё не добавлен.'}
               </Text>
             )}
 
@@ -199,7 +212,7 @@ export function VisitDetailsScreen({
                 <View style={styles.doctorInfo}>
                   <Text style={styles.doctorName}>{PRIMARY_PATIENT.fullName}</Text>
                   <Text style={styles.doctorMeta}>
-                    {PRIMARY_PATIENT.age} года · ИИН {PRIMARY_PATIENT.iin} · {PRIMARY_PATIENT.bloodType}
+                    Учебная карта {PRIMARY_PATIENT.iin} · {PRIMARY_PATIENT.age} года
                   </Text>
                 </View>
               </View>
@@ -255,7 +268,7 @@ export function VisitDetailsScreen({
         {/* Протокол осмотра */}
         <LiquidGlassSurface variant="glass" radius={22}>
           <View style={styles.cardInner}>
-            <Text style={styles.cardHeading}>Медицинский протокол</Text>
+            <Text style={styles.cardHeading}>Учебный протокол</Text>
 
             {editing ? (
               <View style={styles.form}>
@@ -264,35 +277,6 @@ export function VisitDetailsScreen({
                     ? 'Обновление протокола сразу отобразится в медкарте пациента.'
                     : 'Заполните обязательное поле «Заключение», чтобы завершить приём.'}
                 </Text>
-
-                {/* Стеклянные чипсы быстрого заполнения */}
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.quickChipsRow}
-                >
-                  {QUICK_CHIPS.map((chip) => (
-                    <LiquidGlassSurface
-                      key={chip}
-                      variant="glass"
-                      radius={999}
-                      onPress={() => {
-                        const next = {
-                          ...draft,
-                          examination: draft.examination ? draft.examination : chip,
-                        };
-                        setDraft(next);
-                        onDraftDirty(true);
-                      }}
-                    >
-                      <View style={styles.quickChipInner}>
-                        <Text style={styles.quickChipText} numberOfLines={1}>
-                          + {chip.slice(0, 28)}…
-                        </Text>
-                      </View>
-                    </LiquidGlassSurface>
-                  ))}
-                </ScrollView>
 
                 {demoProtocolFields.map(({ key, label }) => (
                   <View key={key} style={styles.fieldGroup}>
@@ -658,18 +642,6 @@ const styles = StyleSheet.create({
   },
   form: {
     gap: SPACING.md,
-  },
-  quickChipsRow: {
-    gap: 8,
-    paddingVertical: 2,
-  },
-  quickChipInner: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  quickChipText: {
-    ...TYPOGRAPHY.micro,
-    color: LIQUID_THEME.textSecondary,
   },
   fieldGroup: {
     gap: 6,

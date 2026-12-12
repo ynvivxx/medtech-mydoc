@@ -261,6 +261,7 @@ export const DOCTORS: readonly DoctorProfile[] = [
 
 export type PatientProfile = {
   id: string;
+  clinicIds: readonly ClinicId[];
   fullName: string;
   shortName: string;
   firstName: string;
@@ -277,11 +278,12 @@ export type PatientProfile = {
 
 export const PRIMARY_PATIENT: PatientProfile = {
   id: 'azamat',
+  clinicIds: ['north', 'city'],
   fullName: 'Сериков Азамат Нурланович',
   shortName: 'Азамат Сериков',
   firstName: 'Азамат',
-  iin: '940512350184',
-  phone: '+7 (701) 482-19-30',
+  iin: 'DEMO-001',
+  phone: 'Не задан',
   birthDate: '12.05.1994',
   age: 32,
   bloodType: 'A (II) Rh+',
@@ -295,11 +297,12 @@ export const CLINIC_PATIENTS: readonly PatientProfile[] = [
   PRIMARY_PATIENT,
   {
     id: 'ibrayeva',
+    clinicIds: ['north'],
     fullName: 'Ибраева Мадина Талгатовна',
     shortName: 'Мадина Ибраева',
     firstName: 'Мадина',
-    iin: '970821450211',
-    phone: '+7 (705) 318-44-12',
+    iin: 'DEMO-002',
+    phone: 'Не задан',
     birthDate: '21.08.1997',
     age: 29,
     bloodType: 'O (I) Rh+',
@@ -310,11 +313,12 @@ export const CLINIC_PATIENTS: readonly PatientProfile[] = [
   },
   {
     id: 'omarov',
+    clinicIds: ['city'],
     fullName: 'Омаров Ержан Кайратович',
     shortName: 'Ержан Омаров',
     firstName: 'Ержан',
-    iin: '810315300892',
-    phone: '+7 (777) 912-05-67',
+    iin: 'DEMO-003',
+    phone: 'Не задан',
     birthDate: '15.03.1981',
     age: 45,
     bloodType: 'B (III) Rh+',
@@ -325,11 +329,12 @@ export const CLINIC_PATIENTS: readonly PatientProfile[] = [
   },
   {
     id: 'tleubayeva',
+    clinicIds: ['city'],
     fullName: 'Тлеубаева Камила Аскаровна',
     shortName: 'Камила Тлеубаева',
     firstName: 'Камила',
-    iin: '921104400539',
-    phone: '+7 (702) 640-77-18',
+    iin: 'DEMO-004',
+    phone: 'Не задан',
     birthDate: '04.11.1992',
     age: 34,
     bloodType: 'AB (IV) Rh+',
@@ -390,42 +395,6 @@ export const LAB_RESULTS: readonly LabResult[] = [
       { name: 'ЛПВП (HDL)', value: '1.4 ммоль/л', norm: '> 1.0 ммоль/л', flag: 'normal' },
       { name: 'Триглицериды', value: '1.1 ммоль/л', norm: '< 1.7 ммоль/л', flag: 'normal' },
     ],
-  },
-];
-
-export type AppNotification = {
-  id: string;
-  title: string;
-  body: string;
-  time: string;
-  unread: boolean;
-  icon: IconName;
-};
-
-export const INITIAL_NOTIFICATIONS: readonly AppNotification[] = [
-  {
-    id: 'notif-1',
-    title: 'Напоминание о приёме',
-    body: 'Приём у Др. Ахметова С.Б. (Каб. 204) в Клинике «Север»',
-    time: '2 ч назад',
-    unread: true,
-    icon: 'calendar-outline',
-  },
-  {
-    id: 'notif-2',
-    title: 'Результаты анализов готовы',
-    body: 'Общий анализ крови (ОАК) доступен в разделе «Медкарта»',
-    time: 'Вчера',
-    unread: true,
-    icon: 'flask-outline',
-  },
-  {
-    id: 'notif-3',
-    title: 'Протокол осмотра сохранён',
-    body: 'Выписка терапевта добавлена в вашу медицинскую карту',
-    time: '08 дек',
-    unread: false,
-    icon: 'document-text-outline',
   },
 ];
 

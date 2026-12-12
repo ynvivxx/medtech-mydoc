@@ -19,6 +19,8 @@ export function ProfileScreen({
   sharedMode,
   onOpenClinicSwitcher,
   onOpenShared,
+  onOpenBilling,
+  onOpenMyDoc,
   onLogout,
 }: {
   role: 'patient' | 'doctor';
@@ -28,6 +30,8 @@ export function ProfileScreen({
   sharedMode: boolean;
   onOpenClinicSwitcher: () => void;
   onOpenShared: () => void;
+  onOpenBilling?: () => void;
+  onOpenMyDoc?: () => void;
   onLogout: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -67,7 +71,7 @@ export function ProfileScreen({
               <Text style={styles.profileMeta}>
                 {role === 'doctor' && doctor
                   ? `${doctor.specialty} · ${doctor.cabinet}`
-                  : `ИИН ${PRIMARY_PATIENT.iin} · ${PRIMARY_PATIENT.phone}`}
+                  : `Учебная карта ${PRIMARY_PATIENT.iin}`}
               </Text>
               {role === 'patient' && (
                 <Text style={styles.profileExtra}>
@@ -125,16 +129,24 @@ export function ProfileScreen({
             <Text style={styles.sectionLabel}>Настройки и сервисы</Text>
 
             {role === 'patient' && (
-              <View style={styles.settingRow}>
+              <Pressable style={styles.settingRow} accessibilityRole="button" onPress={onOpenBilling}>
                 <View style={styles.settingIcon}>
                   <Ionicons name="wallet-outline" size={18} color={LIQUID_THEME.accentPrimary} />
                 </View>
                 <View style={styles.settingInfo}>
-                  <Text style={styles.rowTitle}>Способ оплаты</Text>
+                  <Text style={styles.rowTitle}>Платежи и бонусы</Text>
                   <Text style={styles.rowSub}>Оплата пока недоступна</Text>
                 </View>
-              </View>
+              </Pressable>
             )}
+
+            {onOpenMyDoc && <Pressable style={[styles.settingRow, styles.rowBorder]} accessibilityRole="button" onPress={onOpenMyDoc}>
+              <View style={styles.settingIcon}><Ionicons name="calendar-outline" size={18} color={LIQUID_THEME.accentPrimary} /></View>
+              <View style={styles.settingInfo}>
+                <Text style={styles.rowTitle}>{role === 'doctor' ? 'Тестовое расписание MyDoc' : 'Тестовые визиты MyDoc'}</Text>
+                <Text style={styles.rowSub}>Вход по отдельному коду</Text>
+              </View>
+            </Pressable>}
 
             <View style={[styles.settingRow, role === 'patient' && styles.rowBorder]}>
               <View style={styles.settingIcon}>

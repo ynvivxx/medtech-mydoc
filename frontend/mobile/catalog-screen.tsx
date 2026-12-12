@@ -4,11 +4,12 @@ import { fetch } from 'expo/fetch';
 import { colors, radius, spacing } from './theme';
 import { Action, Page, PageHeader, ui } from './ui';
 import { BookingConfirmation } from './booking-confirmation';
+import { formatMyDocMoney, servicePriceLabel, type MyDocPrice } from './mydoc-price';
 
-export type CatalogBranch = { id: number; name: string };
+export type CatalogBranch = { id: number; name: string } & MyDocPrice;
 type Item = CatalogBranch & { branchId?: unknown };
 type WindowItem = Item & { startSeconds: number; endSeconds: number };
-type Availability = { day: string | null; duration: number | null; dates: string[]; windows: WindowItem[] };
+type Availability = { day: string | null; duration: number | null; dates: string[]; windows: WindowItem[]; cost?: number };
 type Pagination = { page: number; totalPages: number; totalCount: number };
 type Snapshot = { items: Item[]; readAt: number; pagination?: Pagination };
 type Failure = 'network' | 'upstream' | 'unavailable' | 'invalid' | 'changed';
@@ -67,7 +68,8 @@ function availabilityItems(value: unknown, branchId?: number, serviceId?: number
     items.push({ id: items.length + 1, name: window.from + '–' + window.to,
       startSeconds: window.startSeconds, endSeconds: window.endSeconds });
   }
-  return { kind: 'ready', items, availability: { day, duration, dates: data.availableDates, windows: items } };
+  const cost = typeof data.cost === 'number' && formatMyDocMoney(data.cost) ? data.cost : undefined;
+  return { kind: 'ready', items, availability: { day, duration, dates: data.availableDates, windows: items, cost } };
 }
 
 function useCatalog(
@@ -263,15 +265,16 @@ function CatalogStatus({ state, retry, empty, previousReadAt }: {
   );
 }
 
-export function CatalogScreen({ onBack, onBranch, forAvailability = false }: {
+export function CatalogScreen({ onBack, onBranch, forAvailability = false, bottomTabs }: {
   onBack: () => void;
   onBranch: (branch: CatalogBranch) => void;
   forAvailability?: boolean;
+  bottomTabs?: boolean;
 }) {
   const { state, displayed, previousReadAt, retry } = useCatalog('/api/branches', 'branches');
 
   return (
-    <Page title="Выберите филиал" badge="Данные MyDoc" onBack={onBack}>
+    <Page title="Выберите филиал" badge="Данные MyDoc" onBack={onBack} bottomTabs={bottomTabs}>
       <CatalogStatus state={state} retry={retry} previousReadAt={previousReadAt} empty="Нет доступных филиалов." />
       {displayed.length > 0 && (
         <View style={styles.group}>
@@ -323,10 +326,11 @@ export function CatalogServices({ branch, online = false, onBack, onOnline, onSe
         </View>
       )}
       renderItem={({ item, index }) => online ? (
-        <ChoiceRow title={item.name} separated={index > 0} onPress={() => onService(item)} />
+        <ChoiceRow title={item.name} subtitle={servicePriceLabel(item)} separated={index > 0} onPress={() => onService(item)} />
       ) : (
         <View style={[styles.service, index > 0 && styles.separator]}>
           <Text style={ui.body}>{item.name}</Text>
+          <Text style={ui.muted}>{servicePriceLabel(item)}</Text>
         </View>
       )}
       ListFooterComponent={loadNext ? (
@@ -336,11 +340,14 @@ export function CatalogServices({ branch, online = false, onBack, onOnline, onSe
   );
 }
 
-function ChoiceRow({ title, separated, onPress }: { title: string; separated: boolean; onPress: () => void }) {
+function ChoiceRow({ title, subtitle, separated, onPress }: { title: string; subtitle?: string; separated: boolean; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
       style={({ pressed }) => [styles.branch, styles.choiceSurface, separated && styles.separator, pressed && ui.rowPressed]}>
-      <Text style={[ui.body, styles.branchName]}>{title}</Text>
+      <View style={styles.branchName}>
+        <Text style={ui.body}>{title}</Text>
+        {subtitle && <Text style={ui.muted}>{subtitle}</Text>}
+      </View>
       <Text accessibilityElementsHidden importantForAccessibility="no" style={ui.buttonLabel}>›</Text>
     </Pressable>
   );
@@ -363,7 +370,8 @@ export function CatalogStaff({ branch, service, onBack, onStaff }: {
       {displayed.length > 0 && (
         <View style={styles.group}>
           {displayed.map((item, index) => (
-            <ChoiceRow key={item.id} title={item.name} separated={index > 0} onPress={() => onStaff(item)} />
+            <ChoiceRow key={item.id} title={item.name} subtitle={formatMyDocMoney(item.cost) ?? 'Цена у врача не указана'}
+              separated={index > 0} onPress={() => onStaff(item)} />
           ))}
         </View>
       )}
@@ -447,6 +455,7 @@ function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, on
   return (
     <Page title="Свободные окна" subtitle={branch.name + ' · ' + service.name} badge="Данные MyDoc" onBack={onBack}>
       <Text style={ui.heading}>{staff.name}</Text>
+      {state.kind === 'ready' && <Text style={ui.body}>{doctorPriceLabel(availability?.cost)}</Text>}
       {relatedVisit && onOpenTestVisit && <Action label="Открыть подтверждённый визит MyDoc" onPress={onOpenTestVisit} />}
       {relatedBooking && <Action label="Открыть согласованное контрольное время"
         onPress={() => onReview(relatedBooking.day, relatedBooking.time)} />}
@@ -506,6 +515,7 @@ function BookingReview({ branch, service, staff, bookingSession, testReceipt, on
     <Page title="Проверка визита" subtitle={branch.name + ' · ' + service.name}
       badge={control ? 'Тестовый стенд MyDoc' : 'Данные MyDoc'} onBack={onBack}>
       <Text style={ui.body}>{staff.name} · {day.split('-').reverse().join('.')}, {time} (UTC+5)</Text>
+      {state.kind === 'ready' && <Text style={ui.body}>{doctorPriceLabel(state.availability?.cost)}</Text>}
       {state.kind === 'ready' ? (
         <Text style={ui.body}>{available
           ? 'По последнему ответу MyDoc приём помещается в свободное окно.'
@@ -522,6 +532,11 @@ function BookingReview({ branch, service, staff, bookingSession, testReceipt, on
         : <Text style={ui.muted}>Визит не создан. Для отправки записи нужен подтверждённый вход пациента.</Text>}
     </Page>
   );
+}
+
+function doctorPriceLabel(cost: number | undefined) {
+  const formatted = formatMyDocMoney(cost);
+  return formatted ? 'Цена у врача: ' + formatted : 'Цена у врача не указана';
 }
 
 const styles = StyleSheet.create({

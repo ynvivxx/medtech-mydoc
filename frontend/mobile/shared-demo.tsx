@@ -10,7 +10,7 @@ export type DemoSnapshot = { role: Role; visits: Visit[]; clinicIds: Clinic['id'
 type VisitSlot = { clinicId: string; day: string; time: string };
 type Mutation = VisitSlot & (
   { kind?: 'book'; serviceId?: string; doctorId?: string } |
-  { kind: 'move' | 'cancel'; visitId: string; revision: number } |
+  { kind: 'move' | 'cancel' | 'complete'; visitId: string; revision: number } |
   { kind: 'protocol'; visitId: string; protocolFields: DemoProtocol; revision: number }
 );
 export class DemoProtocolConflict extends Error {}

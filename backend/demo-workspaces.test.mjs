@@ -139,6 +139,19 @@ test('учебные кабинеты разделяют права и сохр�
   assert.equal((await call(doctor, '/protocol', {
     ...structured, time: '11:00', visitId: movable.id, revision: 0,
   }))[0], 409);
+  const closeVisit = { ...selection, time: '11:00', visitId: rebooked.id, revision: rebooked.revision };
+  assert.equal((await call(patient, '/complete', closeVisit))[0], 403);
+  assert.equal((await call(cityDoctor, '/complete', closeVisit))[0], 403);
+  assert.equal((await call(other.doctor, '/complete', closeVisit))[0], 404);
+  assert.equal((await call(doctor, '/complete', { ...closeVisit, revision: 9 }))[0], 409);
+  assert.equal((await call(doctor, '/complete', closeVisit))[0], 200);
+  assert.equal((await call(doctor, '/complete', closeVisit))[0], 200);
+  assert.equal((await call(patient, '/move', { ...closeVisit, revision: 1, time: '16:00' }))[0], 409);
+  await stop();
+  await start();
+  const finished = (await call(patient))[1].visits.find((visit) => visit.id === rebooked.id);
+  assert.equal(finished.completed, true);
+  assert.equal(finished.revision, 1);
 });
 
 test('SQLite без поля дня сохраняет ID, дату, версию и заметку старого визита', async (t) => {

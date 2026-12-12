@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -20,8 +20,10 @@ import {
 } from '../data/clinicalData';
 import { AnimatedSegment, ClinicSelectorPill, EmptyStateView, LiquidGlassSurface, StatusBadge } from '../components/ui';
 import { FONTS, LIQUID_THEME, RADIUS, SPACING, TYPOGRAPHY } from '../theme/tokens';
+import { MEDIA } from '../theme/media';
+import { exportTextFile } from '../../file-export';
 
-export type MedicalRecordTab = 'visits' | 'protocols' | 'labs';
+export type MedicalRecordTab = 'visits' | 'protocols' | 'labs' | 'media';
 
 export function MedicalRecordScreen({
   clinic,
@@ -32,6 +34,7 @@ export function MedicalRecordScreen({
   onOpenClinicSwitcher,
   onOpenVisit,
   onStartBooking,
+  onBack,
 }: {
   clinic: Clinic;
   visits: readonly Visit[];
@@ -40,11 +43,14 @@ export function MedicalRecordScreen({
   onClearSelectedLab?: () => void;
   onOpenClinicSwitcher: () => void;
   onOpenVisit: (id: string) => void;
-  onStartBooking: () => void;
+  onStartBooking?: () => void;
+  onBack?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<MedicalRecordTab>(initialTab);
   const [activeLab, setActiveLab] = useState<LabResult | null>(selectedLab ?? null);
+  const [mediaClinic, setMediaClinic] = useState<Clinic['id']>();
+  const [labExportError, setLabExportError] = useState(false);
 
   useEffect(() => {
     if (selectedLab) setActiveLab(selectedLab);
@@ -61,10 +67,12 @@ export function MedicalRecordScreen({
     .filter((v) => !!visitProtocol(v))
     .sort((a, b) => compareDemoVisits(b, a));
 
-  const labModalItem = activeLab;
+  const labModalItem = activeLab?.clinicId === clinic.id ? activeLab : null;
+  const labs = LAB_RESULTS.filter((lab) => lab.clinicId === clinic.id);
 
   function closeLabModal() {
     setActiveLab(null);
+    setLabExportError(false);
     onClearSelectedLab?.();
   }
 
@@ -77,6 +85,9 @@ export function MedicalRecordScreen({
       >
         <View style={styles.topBarInner}>
           <View style={styles.topRow}>
+            {onBack && <Pressable accessibilityRole="button" accessibilityLabel="Назад" onPress={onBack}>
+              <Ionicons name="arrow-back" size={23} color={LIQUID_THEME.textPrimary} />
+            </Pressable>}
             <Text style={styles.screenTitle}>Медкарта</Text>
             <ClinicSelectorPill clinicName={clinicMeta.name} onPress={onOpenClinicSwitcher} />
           </View>
@@ -86,6 +97,7 @@ export function MedicalRecordScreen({
               { key: 'visits', label: 'Визиты' },
               { key: 'protocols', label: 'Протоколы' },
               { key: 'labs', label: 'Анализы' },
+              { key: 'media', label: 'Медиа' },
             ]}
             value={tab}
             onChange={setTab}
@@ -107,8 +119,8 @@ export function MedicalRecordScreen({
               <EmptyStateView
                 icon="calendar-outline"
                 title="Записей пока нет"
-                description={`Запишитесь на приём к специалисту в ${clinicMeta.name} за пару касаний.`}
-                actionLabel="Записаться на приём"
+                description={onStartBooking ? `Запишитесь на приём в ${clinicMeta.name}.` : 'По этой учебной карте визитов пока нет.'}
+                actionLabel={onStartBooking ? 'Записаться на приём' : undefined}
                 onAction={onStartBooking}
               />
             ) : (
@@ -172,7 +184,7 @@ export function MedicalRecordScreen({
                             <View style={styles.cardRight}>
                               <Text style={styles.price}>{formatPriceKzt(srv.price)}</Text>
                               <StatusBadge
-                                label={hasProtocol ? 'Готово' : 'Завершён'}
+                                label={hasProtocol ? 'Протокол готов' : visit.completed ? 'Завершён' : 'Время прошло'}
                                 variant={hasProtocol ? 'success' : 'info'}
                               />
                             </View>
@@ -182,7 +194,7 @@ export function MedicalRecordScreen({
                     })}
                   </View>
                 ) : (
-                  <Text style={styles.emptyHint}>Завершённые приёмы появятся здесь.</Text>
+                  <Text style={styles.emptyHint}>Здесь появятся прошедшие и завершённые приёмы.</Text>
                 )}
               </>
             )}
@@ -196,7 +208,7 @@ export function MedicalRecordScreen({
                 icon="document-text-outline"
                 title="Протоколов пока нет"
                 description={`После приёма врач заполнит заключение и рекомендации, и они появятся в медкарте ${clinicMeta.name}.`}
-                actionLabel="Записаться на приём"
+                actionLabel={onStartBooking ? 'Записаться на приём' : undefined}
                 onAction={onStartBooking}
               />
             ) : (
@@ -239,7 +251,7 @@ export function MedicalRecordScreen({
         {tab === 'labs' && (
           <View style={styles.list}>
             <Text style={styles.cardSecondary}>Учебные примеры анализов. Данные из MyDoc не загружаются.</Text>
-            {LAB_RESULTS.map((lab) => (
+            {labs.map((lab) => (
               <LiquidGlassSurface
                 key={lab.id}
                 variant="glass"
@@ -266,6 +278,26 @@ export function MedicalRecordScreen({
             ))}
           </View>
         )}
+        {tab === 'media' && <View style={styles.list}>
+          <Text style={styles.cardSecondary}>Фото и видео исследований из MyDoc пока недоступны.</Text>
+          {clinic.id === 'north' ? <>
+            <LiquidGlassSurface variant="glass" radius={20} accessibilityRole="button"
+              onPress={() => setMediaClinic(mediaClinic === clinic.id ? undefined : clinic.id)}>
+              <View style={styles.cardInner}>
+                <View style={styles.iconBox}><Ionicons name="image-outline" size={20} color={LIQUID_THEME.accentPrimary} /></View>
+                <View style={styles.cardBody}><Text style={styles.cardPrimary}>
+                  {mediaClinic === clinic.id ? 'Скрыть учебное изображение' : 'Открыть учебное изображение'}
+                </Text><Text style={styles.cardSecondary}>Пример предпросмотра файла</Text></View>
+              </View>
+            </LiquidGlassSurface>
+            {mediaClinic === clinic.id && <>
+              <Image source={MEDIA.banners.mri} resizeMode="cover" style={styles.previewImage}
+                accessibilityLabel="Учебная иллюстрация для предпросмотра" />
+              <Text style={styles.cardSecondary}>Иллюстрация приложения без данных пациента.</Text>
+            </>}
+          </> : <Text style={styles.cardSecondary}>В этой клинике нет учебных медиафайлов.</Text>}
+          <Text style={styles.cardSecondary}>Видео не предоставлено для просмотра.</Text>
+        </View>}
       </ScrollView>
 
       {/* Детальный бланк анализа */}
@@ -311,7 +343,17 @@ export function MedicalRecordScreen({
                     ))}
                   </View>
 
-                  <LiquidGlassSurface variant="accent" radius={14} onPress={closeLabModal}>
+                  <LiquidGlassSurface variant="glass" radius={14} accessibilityRole="button" onPress={() => {
+                    setLabExportError(false);
+                    const text = ['Учебный пример анализа · Синтетические данные', labModalItem.title, labModalItem.date,
+                      ...labModalItem.indicators.map(({ name, value }) => `${name}: ${value}`)].join('\n');
+                    void exportTextFile(labModalItem.id + '-training.txt', text,
+                      { mimeType: 'text/plain', UTI: 'public.plain-text', dialogTitle: 'Учебный анализ' })
+                      .catch(() => setLabExportError(true));
+                  }}><View style={styles.closeBtnInner}><Text style={styles.cardPrimary}>Скачать учебный анализ</Text></View></LiquidGlassSurface>
+                  {labExportError && <Text accessibilityRole="alert" style={styles.cardSecondary}>Не удалось скачать пример.</Text>}
+
+                  <LiquidGlassSurface variant="accent" radius={14} accessibilityRole="button" onPress={closeLabModal}>
                     <View style={styles.closeBtnInner}>
                       <Text style={styles.closeBtnText}>Закрыть</Text>
                     </View>
@@ -327,6 +369,7 @@ export function MedicalRecordScreen({
 }
 
 const styles = StyleSheet.create({
+  previewImage: { width: '100%', height: 220, borderRadius: RADIUS.lg },
   container: {
     flex: 1,
     backgroundColor: 'transparent',

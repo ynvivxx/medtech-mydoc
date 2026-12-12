@@ -6,7 +6,7 @@ import { clinics, demoVisitId, isDemoDay, legacyDemoDay, parseDemoProtocol, prot
 
 const digest = (code) => createHash('sha256').update(code).digest('hex');
 const demoPath = '/api/demo/visits';
-export const isSharedDemoPath = (path) => [demoPath, demoPath + '/protocol', demoPath + '/move', demoPath + '/cancel'].includes(path);
+export const isSharedDemoPath = (path) => [demoPath, demoPath + '/protocol', demoPath + '/move', demoPath + '/cancel', demoPath + '/complete'].includes(path);
 
 export function openDemoWorkspaces(filename, { now = Date.now } = {}) {
   const db = new DatabaseSync(filename);
@@ -53,6 +53,7 @@ export function openDemoWorkspaces(filename, { now = Date.now } = {}) {
     const columns = db.prepare('PRAGMA table_info(demo_visit)').all();
     if (!columns.some(({ name }) => name === 'service_id')) db.exec('ALTER TABLE demo_visit ADD COLUMN service_id TEXT');
     if (!columns.some(({ name }) => name === 'doctor_id')) db.exec('ALTER TABLE demo_visit ADD COLUMN doctor_id TEXT');
+    if (!columns.some(({ name }) => name === 'completed')) db.exec('ALTER TABLE demo_visit ADD COLUMN completed INTEGER NOT NULL DEFAULT 0');
     db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS demo_visit_identity ON demo_visit(room, visit_id);
       CREATE TABLE IF NOT EXISTS demo_cancelled (
@@ -69,17 +70,19 @@ export function openDemoWorkspaces(filename, { now = Date.now } = {}) {
   const addAccess = db.prepare('INSERT INTO demo_access (digest, room, role, clinic_id) VALUES (?, ?, ?, ?)');
   const getAccess = db.prepare('SELECT room, role, clinic_id FROM demo_access WHERE digest = ?');
   const list = db.prepare(`
-    SELECT clinic, day, time, visit_id, service_id, doctor_id, protocol, protocol_fields, revision FROM demo_visit
+    SELECT clinic, day, time, visit_id, service_id, doctor_id, protocol, protocol_fields, revision, completed FROM demo_visit
     WHERE room = ? AND (? IS NULL OR clinic = ?) ORDER BY day, time
   `);
   const book = db.prepare(`INSERT INTO demo_visit (room, clinic, day, time, visit_id, service_id, doctor_id)
     VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
   const getVisit = db.prepare('SELECT * FROM demo_visit WHERE room = ? AND clinic = ? AND day = ? AND time = ?');
   const byId = db.prepare('SELECT * FROM demo_visit WHERE room = ? AND clinic = ? AND visit_id = ?');
+  const complete = db.prepare(`UPDATE demo_visit SET completed = 1, revision = revision + 1
+    WHERE room = ? AND clinic = ? AND visit_id = ? AND day = ? AND time = ? AND revision = ? AND completed = 0`);
   const move = db.prepare(`UPDATE OR IGNORE demo_visit SET day = ?, time = ?, revision = revision + 1
-    WHERE room = ? AND clinic = ? AND visit_id = ? AND revision = ? AND protocol IS NULL AND protocol_fields IS NULL`);
+    WHERE room = ? AND clinic = ? AND visit_id = ? AND revision = ? AND completed = 0 AND protocol IS NULL AND protocol_fields IS NULL`);
   const remove = db.prepare(`DELETE FROM demo_visit WHERE room = ? AND clinic = ? AND visit_id = ?
-    AND revision = ? AND protocol IS NULL AND protocol_fields IS NULL`);
+    AND revision = ? AND completed = 0 AND protocol IS NULL AND protocol_fields IS NULL`);
   const recordCancellation = db.prepare('INSERT INTO demo_cancelled VALUES (?, ?, ?, ?)');
   const wasCancelled = db.prepare('SELECT 1 FROM demo_cancelled WHERE room = ? AND clinic = ? AND visit_id = ? AND revision = ?');
   const saveLegacy = db.prepare(`
@@ -94,9 +97,9 @@ export function openDemoWorkspaces(filename, { now = Date.now } = {}) {
   function snapshot(actor) {
     const clinicIds = clinics.map(({ id }) => id).filter((id) => !actor.clinic_id || actor.clinic_id === id);
     return { role: actor.role, clinicIds,
-      visits: list.all(actor.room, actor.clinic_id, actor.clinic_id).map(({ clinic, day, time, visit_id, service_id, doctor_id, protocol, protocol_fields, revision }) => ({
+      visits: list.all(actor.room, actor.clinic_id, actor.clinic_id).map(({ clinic, day, time, visit_id, service_id, doctor_id, protocol, protocol_fields, revision, completed }) => ({
       id: visit_id, clinicId: clinic, day, time, serviceId: service_id ?? undefined, doctorId: doctor_id ?? undefined,
-      protocol: protocol ?? undefined, revision,
+      protocol: protocol ?? undefined, revision, ...(completed ? { completed: true } : {}),
       protocolFields: protocol_fields ? JSON.parse(protocol_fields) : undefined,
     })) };
   }
@@ -130,7 +133,8 @@ export function openDemoWorkspaces(filename, { now = Date.now } = {}) {
       if (!actor) return json(401, { code: 'DEMO_ACCESS_DENIED' });
       if (req.method === 'GET') return json(200, snapshot(actor));
       const writingProtocol = path === demoPath + '/protocol';
-      const requiredRole = writingProtocol ? 'doctor' : 'patient';
+      const completing = path === demoPath + '/complete';
+      const requiredRole = writingProtocol || completing ? 'doctor' : 'patient';
       if (actor.role !== requiredRole) return json(403, { code: 'DEMO_ROLE_DENIED' });
 
       let body;
@@ -177,6 +181,18 @@ export function openDemoWorkspaces(filename, { now = Date.now } = {}) {
         }
         return json(200, snapshot(actor));
       }
+      if (completing) {
+        const { visitId, revision } = body;
+        if (typeof visitId !== 'string' || !visitId || visitId.length > 80 || !Number.isSafeInteger(revision) || revision < 0) {
+          return json(400, { code: 'DEMO_INVALID_VISIT' });
+        }
+        const scope = [actor.room, clinic.id, visitId];
+        if (complete.run(...scope, day, time, revision).changes) return json(200, snapshot(actor));
+        const visit = byId.get(...scope);
+        if (!visit) return json(404, { code: 'DEMO_VISIT_NOT_FOUND' });
+        if (visit.completed && visit.day === day && visit.time === time) return json(200, snapshot(actor));
+        return json(409, { code: 'DEMO_VISIT_CHANGED' });
+      }
       if (!writingProtocol) {
         const { visitId, revision } = body;
         if (typeof visitId !== 'string' || !visitId || visitId.length > 80 ||
@@ -191,7 +207,7 @@ export function openDemoWorkspaces(filename, { now = Date.now } = {}) {
           if (cancelling && wasCancelled.get(...scope, revision)) status = 200;
           else if (!visit) { status = 404; error = 'DEMO_VISIT_NOT_FOUND'; }
           else if (!cancelling && visit.day === day && visit.time === time && visit.revision === revision + 1) status = 200;
-          else if (visit.revision === revision && !visit.protocol && !visit.protocol_fields &&
+          else if (visit.revision === revision && !visit.completed && !visit.protocol && !visit.protocol_fields &&
             Date.parse(visit.day + 'T' + visit.time + ':00+05:00') > now()) {
             if (cancelling && remove.run(...scope, revision).changes) {
               recordCancellation.run(...scope, revision);

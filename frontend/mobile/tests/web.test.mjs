@@ -117,7 +117,7 @@ before(async () => {
       timeout: 90_000,
       env: { ...process.env, CI: '1', EXPO_NO_TELEMETRY: '1', EXPO_PUBLIC_CATALOG_URL: origin,
         EXPO_PUBLIC_MYDOC_TEST_VISIT: '1', MYDOC_API_TOKEN: '', MYDOC_TEST_VISIT: '', MYDOC_TEST_VISIT_CODE: '',
-        MYDOC_TEST_BOOKING: '', MYDOC_TEST_BOOKING_CODE: '', MYDOC_TEST_BOOKING_DB: '' },
+        MYDOC_TEST_VISIT_ADDITIONAL: '', MYDOC_TEST_BOOKING: '', MYDOC_TEST_BOOKING_CODE: '', MYDOC_TEST_BOOKING_DB: '' },
     },
   );
   for await (const name of glob('**/*', { cwd: output })) {
@@ -218,7 +218,7 @@ test('контрольная запись: каталог, один synthetic PO
     await show(target, 'Мои визиты');
   }
   await enter(page);
-  await click(page, 'Посмотреть свободные окна MyDoc');
+  await click(page, 'Запись');
   await click(page, branch.name);
   await click(page, service.name);
   await click(page, staff.fullname);
@@ -263,6 +263,103 @@ async function openShared(page, code) {
 }
 
 const liveTestVisit = process.env.MYDOC_TEST_VISIT && process.env.MYDOC_API_TOKEN;
+
+test('кабинет врача: расписание MyDoc и отдельный протокол нового визита', async (t) => {
+  const live = liveTestVisit && process.env.MYDOC_TEST_VISIT_ADDITIONAL;
+  const visit = live ? JSON.parse(process.env.MYDOC_TEST_VISIT) : {
+    appointmentId: 18, patientId: 303, branchId: 4, staffId: 22, serviceId: 10,
+    day: '2026-12-12', time: '08:00', duration: 1800,
+  };
+  const next = live ? JSON.parse(process.env.MYDOC_TEST_VISIT_ADDITIONAL)[0] : {
+    appointmentId: 19, serviceId: 10, day: '2026-12-13', time: '08:00', duration: 1800,
+  };
+  const code = randomBytes(32).toString('base64url');
+  const doctorCode = randomBytes(32).toString('base64url');
+  const calls = [];
+  const row = { id: visit.appointmentId, branch_id: visit.branchId, patient_id: visit.patientId,
+    master_id: visit.staffId, rec_status: 1, status: 1, day: 1797015600, timefrom: 28800, timeto: 30600,
+    details: [{ service_id: visit.serviceId, detail_status: 1, duration: 1800, cost: '15000' }] };
+  const upstream = live ? createMyDocRequest({ token: process.env.MYDOC_API_TOKEN,
+    baseUrl: 'https://api.my-doc.kz/api/' }) : async (route, query) => {
+    const Data = route === 'journal' ? [query.id === next.appointmentId ? { ...row, id: next.appointmentId, day: 1797102000 } : row] :
+      route === 'patients' ? [{ id: visit.patientId, branch_id: visit.branchId, fio: 'DO_NOT_RETURN' }] : route === 'journalpayments' ? [] :
+      [{ branch_id: visit.branchId, doc_id: visit.staffId, day: query.day, time_from: 28800, time_to: 46800 },
+        { branch_id: visit.branchId, doc_id: visit.staffId, day: query.day, time_from: 50400, time_to: 72000 }];
+    return { IsSuccess: true, Data, Pagination: { TotalCount: Data.length, Page: 1, TotalPages: 1, HasMore: false } };
+  };
+  const recorder = async (...args) => { calls.push(args); return upstream(...args); };
+  const filename = join(demoDir, 'doctor-allowed-visits.sqlite');
+  let store = openTestVisitProtocols(filename);
+  function connect() {
+    const testVisit = createTestVisit(recorder, { ...visit, additional: [next], code, doctorCode, protocols: store });
+    [serveTestVisit] = createCatalogServer(null, { testVisit }).listeners('request');
+  }
+  connect();
+  t.after(() => { serveTestVisit = undefined; store.close(); });
+  const endpoint = origin + '/api/booking/test-visit';
+  const query = `?branchId=${visit.branchId}&appointmentId=${next.appointmentId}`;
+  assert.equal((await fetch(endpoint + '/context' + query, { headers: { Authorization: 'Bearer ' + code } })).status, 403);
+  assert.equal((await fetch(endpoint + '/payments', { headers: { Authorization: 'Bearer ' + doctorCode } })).status, 403);
+  assert.equal((await fetch(endpoint + '/payments' + query, { headers: { Authorization: 'Bearer ' + code } })).status, 403);
+  assert.equal((await fetch(endpoint + '/context?branchId=999&appointmentId=' + next.appointmentId,
+    { headers: { Authorization: 'Bearer ' + doctorCode } })).status, 403);
+  assert.equal((await fetch(endpoint + '?branchId=' + visit.branchId + '&appointmentId=999',
+    { headers: { Authorization: 'Bearer ' + doctorCode } })).status, 403);
+  assert.equal(calls.length, 0);
+  async function enter(access, heading) {
+    const page = await open(t);
+    page.setDefaultTimeout(25_000);
+    await click(page, 'Проверить контрольный визит MyDoc');
+    await page.getByLabel('Код проверки MyDoc').fill(access);
+    await click(page, 'Перечитать журнал MyDoc');
+    await show(page, heading);
+    await show(page, 'Тестовый доступ · данные MyDoc');
+    if (access === doctorCode) await click(page, 'Пациенты');
+    else await click(page, 'Медкарта');
+    await click(page, new RegExp(`Визит №${next.appointmentId}`));
+    return page;
+  }
+  const doctor = await enter(doctorCode, 'Приёмы врача');
+  await show(doctor, 'Тестовая карта подтверждена в MyDoc.');
+  await show(doctor, 'Статус в журнале: Ожидание');
+  await show(doctor, /Стоимость по журналу: 15\s000 ₸/);
+  await show(doctor, 'График MyDoc: 08:00–13:00, 14:00–20:00');
+  assert.equal(await doctor.getByText('DO_NOT_RETURN').count(), 0);
+  await click(doctor, 'Заполнить учебный протокол');
+  await doctor.getByLabel('Заключение', { exact: true }).fill('Учебный протокол выбранного визита');
+  await doctor.route('**/api/booking/test-visit/protocol?*', async (route) => {
+    assert.equal((await route.fetch()).status(), 200);
+    await route.abort('connectionreset');
+  }, { times: 1 });
+  await click(doctor, 'Сохранить учебный протокол');
+  await show(doctor, 'Не удалось связаться с MyDoc. Повторите проверку.');
+  await click(doctor, 'Обновить из журнала MyDoc');
+  await show(doctor, 'Заключение: Учебный протокол выбранного визита');
+  await click(doctor, 'Сохранить учебный протокол');
+  await show(doctor, 'Редактировать учебный протокол');
+  store.close();
+  store = openTestVisitProtocols(filename);
+  connect();
+  const patient = await enter(code, 'Мои визиты');
+  await show(patient, 'Заключение: Учебный протокол выбранного визита');
+  assert.equal(await button(patient, 'Редактировать учебный протокол').count(), 0);
+  const [download] = await Promise.all([patient.waitForEvent('download'), click(patient, 'Скачать учебный протокол')]);
+  assert.equal(download.suggestedFilename(), 'mydoc-training-' + next.appointmentId + '.txt');
+  const text = await readFile(await download.path(), 'utf8');
+  assert.match(text, /^Учебный протокол · Синтетические данные/);
+  assert.ok(text.includes('Визит MyDoc №' + next.appointmentId) && text.includes('Учебный протокол выбранного визита'));
+  assert.ok(!text.includes('Пациент:') && !text.includes(code) && !text.includes(doctorCode));
+  assert.equal(store.read([visit.branchId, next.appointmentId, visit.patientId]).revision, 1);
+  assert.equal(store.read([visit.branchId, visit.appointmentId, visit.patientId]).revision, 0);
+  await back(patient);
+  await click(patient, 'Профиль');
+  await click(patient, 'История платежей MyDoc');
+  await show(patient, 'По этим визитам MyDoc не вернул платежей.');
+  assert.ok(calls.some(([route, query]) => route === 'worktime' && query.doc_id === visit.staffId && query.branch_id === visit.branchId));
+  assert.ok(calls.every(([route, query, options]) => ['journal', 'patients', 'worktime', 'journalpayments'].includes(route) &&
+    query.branch_id === visit.branchId && options === undefined));
+});
+
 for (const live of [false, true]) {
   test(`контрольный визит: ${live ? 'живое чтение MyDoc' : 'проверка доступа и серверной области'}`,
     { skip: live && !liveTestVisit }, async (t) => {
@@ -427,6 +524,9 @@ test('гостевые экраны читают живой каталог', { s
   });
   await click(page, 'Найти время приёма');
   await click(page, clinic.name);
+  if (onlineService.id === 9413 && onlineService.minCost === 10000 && onlineService.maxCost === 15000) {
+    await show(page, /10\s000–15\s000 ₸/);
+  }
   await click(page, onlineService.name);
   const reading = page.waitForResponse((response) => /\/windows(?:\?|$)/.test(response.url()));
   await click(page, doctors[0].name);
@@ -434,6 +534,7 @@ test('гостевые экраны читают живой каталог', { s
   assert.equal(response.status(), 200);
   const payload = await response.json();
   assert.ok(Array.isArray(payload.availability.windows));
+  assert.equal(payload.availability.cost, doctors[0].cost);
   await show(page, 'Свободные окна');
   assert.equal(await button(page, 'Подтвердить запись').count(), 0);
 });
@@ -603,6 +704,57 @@ test('профиль показывает недоступные интегра�
   await click(page, 'Открыть учебный кабинет');
   await show(page, 'Приёмов пока нет');
   assert.equal(await button(page, 'Медкарта').count(), 0);
+});
+
+test('учебный статус приёма, документы и данные клиник доступны из обоих кабинетов', async (t) => {
+  const codes = workspaces.create();
+  const patient = await open(t, { width: 320, height: 600 });
+  await openShared(patient, codes.patient);
+  await bookNorth(patient, '09:30');
+  await click(patient, 'Уведомления');
+  await show(patient, 'Учебный приём запланирован');
+  await click(patient, /Учебный приём запланирован/);
+  await show(patient, 'Детали приёма');
+  await back(patient);
+
+  const doctor = await open(t);
+  await openShared(doctor, codes.doctor);
+  await click(doctor, /^09:30, Сериков Азамат Нурланович/);
+  await click(doctor, 'Завершить учебный приём');
+  await show(doctor, 'Завершён');
+  await back(doctor);
+  await button(doctor, /^09:30, .*Завершён/).waitFor();
+
+  workspaces.close();
+  workspaces = openDemoWorkspaces(demoDb, { now: () => demoNow.valueOf() });
+  [serveDemo] = createCatalogServer(null, { workspaces }).listeners('request');
+  await patient.reload();
+  await openShared(patient, codes.patient);
+  await click(patient, 'Медкарта');
+  await show(patient, 'Предстоящих визитов пока нет.');
+  await show(patient, 'История приёмов');
+  await click(patient, 'Анализы');
+  await click(patient, /Общий анализ крови/);
+  const downloading = patient.waitForEvent('download');
+  await click(patient, 'Скачать учебный анализ');
+  const download = await downloading;
+  assert.equal(download.suggestedFilename(), 'lab-oak-training.txt');
+  assert.match(await readFile(await download.path(), 'utf8'), /^Учебный пример анализа · Синтетические данные/);
+  await click(patient, 'Закрыть');
+  await click(patient, 'Медиа');
+  await click(patient, /Открыть учебное изображение/);
+  await show(patient, 'Иллюстрация приложения без данных пациента.');
+  await click(patient, 'Профиль');
+  await click(patient, /Платежи и бонусы/);
+  await show(patient, '300 бонусов');
+  await back(patient);
+  await click(patient, /Активная клиника: Сменить/);
+  await click(patient, /Клиника «Юг»/);
+  await click(patient, /Платежи и бонусы/);
+  await show(patient, '120 бонусов');
+  await show(patient, 'Для этого филиала учебных платежей нет.');
+  assert.equal(await patient.getByText('300 бонусов', { exact: true }).count(), 0);
+  assert.ok(await patient.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 });
 
 test('обе роли видят один визит, занятые слоты и разграничение прав клиник', async (t) => {

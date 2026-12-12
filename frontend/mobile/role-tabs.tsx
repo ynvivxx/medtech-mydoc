@@ -10,15 +10,17 @@ export function RoleTabs({
   selected,
   onTab,
   children,
+  source = 'Учебный кабинет · вымышленные данные',
 }: {
   role: Role;
   selected: RoleTab;
   onTab: (tab: RoleTab) => void;
   children: ReactNode;
+  source?: string;
 }) {
   return (
     <View style={styles.frame}>
-      <Text style={styles.source}>Учебный кабинет · вымышленные данные</Text>
+      <Text style={styles.source}>{source}</Text>
       <View style={styles.content}>{children}</View>
       <FloatingTabBar role={role} selected={selected} onTab={onTab} />
     </View>

@@ -57,6 +57,12 @@ export function isDate(day) {
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === day;
 }
 
+export function myDocPrice(value) {
+  if (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())) value = Number(value);
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER / 100
+    ? value : undefined;
+}
+
 export function createCatalog(options) {
   const upstream = options.request ?? createMyDocRequest(options);
   const cache = new Map();
@@ -150,7 +156,12 @@ export function createCatalog(options) {
         row.id <= 0 || typeof row.name !== 'string' || !row.name.trim()) {
       throw new Error('MyDoc вернул неверную услугу или услугу другого филиала.');
     }
-    return { id: row.id, name: row.name, branchId };
+    const cost = myDocPrice(row.cost);
+    const minCost = myDocPrice(row.minCost);
+    const maxCost = myDocPrice(row.maxCost);
+    const validRange = minCost === undefined || maxCost === undefined || minCost <= maxCost;
+    return { id: row.id, name: row.name, branchId, cost,
+      ...(validRange ? { minCost, maxCost } : {}) };
   }
 
   const canRead = async (branchId) => (await branches()).some(({ id }) => id === branchId);
@@ -169,7 +180,7 @@ export function createCatalog(options) {
         ids.add(row.id);
         const duration = Number.isSafeInteger(row.duration) && row.duration > 0 && row.duration <= 86_400
           ? row.duration : null;
-        return { id: row.id, name: row.fullname, branchId, durationSeconds: duration };
+        return { id: row.id, name: row.fullname, branchId, durationSeconds: duration, cost: myDocPrice(row.cost) };
       });
     }, 0);
   }
@@ -177,7 +188,8 @@ export function createCatalog(options) {
   function windows(branchId, serviceId, staffId, date) {
     return cached('windows:' + [branchId, serviceId, staffId, date].join(':'), async () => {
       const staff = await onlineStaff(branchId, serviceId);
-      if (!staff?.some(({ id }) => id === staffId)) return null;
+      const doctor = staff?.find(({ id }) => id === staffId);
+      if (!doctor) return null;
       const { Data } = await request('bookingavailability', {
         branch_id: branchId, service_ids: serviceId, staff_id: staffId,
         ...(date ? { datetime: date } : {}),
@@ -204,6 +216,7 @@ export function createCatalog(options) {
       return {
         branchId, serviceId, staffId, date: day, timeZone: 'Asia/Almaty',
         durationSeconds: duration,
+        cost: doctor.cost,
         availableDates: [...new Set(dates)].sort(),
         windows: Data.slots.map((row) => {
           if (!Number.isInteger(row?.from) || !Number.isInteger(row?.to) || row.from < 0 ||
