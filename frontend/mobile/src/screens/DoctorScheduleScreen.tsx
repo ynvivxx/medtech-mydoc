@@ -159,7 +159,7 @@ export function DoctorScheduleScreen({
           const isFreeSlot = visit.patientName === 'Свободное окно';
           const patientLabel = visit.patientName ?? PRIMARY_PATIENT.fullName;
           const srv = getServiceById(visit.serviceId);
-          const visitDoc = visit.doctorId ? getDoctorById(visit.doctorId) : doctor;
+          const visitDoc = getDoctorById(visit.doctorId);
           const isLast = index === visibleVisits.length - 1;
           const isActivePending = visit.id === firstPendingId;
 
@@ -261,13 +261,11 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
   },
   topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    alignItems: 'flex-start',
     gap: 10,
   },
   topLeftGroup: {
-    flex: 1,
+    width: '100%',
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',

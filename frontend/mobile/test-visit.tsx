@@ -117,7 +117,8 @@ export async function readMyDocSchedule(session: TestVisitSession, signal: Abort
   if (receipt.scheduleEnabled) result = await readExtra<Schedule>(code, 'schedule', signal);
   if (!Array.isArray(result.visits) || !Number.isSafeInteger(result.unavailable) || result.unavailable < 0 ||
       result.visits.some((visit) => !validSelection(visit) || !Number.isSafeInteger(visit.appointmentId) ||
-        visit.appointmentId <= 0 || visit.branchId !== receipt.branchId || visit.staffId !== receipt.staffId)) throw new Error();
+        visit.appointmentId <= 0 || visit.branchId !== receipt.branchId ||
+        (receipt.role === 'doctor' && visit.staffId !== receipt.staffId))) throw new Error();
   if (booking?.status === 'confirmed' && booking.appointmentId &&
       !result.visits.some(({ appointmentId }) => appointmentId === booking.appointmentId)) {
     const { appointmentId, branchId } = booking;
@@ -163,7 +164,7 @@ export function TestVisitDetails({ session, appointmentId, names, onBack, onDraf
       const next = await readVisit(session.code, { branchId, appointmentId },
         fields && baseRevision !== undefined ? { fields, revision: baseRevision } : undefined, controller.signal);
       if (controller.signal.aborted) return;
-      if (next.role !== session.receipt.role || (next.staffId !== session.receipt.staffId && !session.receipt.booking)) {
+      if (next.role !== session.receipt.role || (doctor && next.staffId !== session.receipt.staffId)) {
         throw new TestVisitError('Не удалось подтвердить доступ к этому визиту.', 'code');
       }
       setReceipt(next);

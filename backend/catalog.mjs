@@ -21,6 +21,7 @@ export function createMyDocRequest({ token, baseUrl, fetcher = fetch, pause = wa
 
   let queue = Promise.resolve();
   let lastRequest = -Infinity;
+  const reads = new Map();
 
 
   return function request(path, params, { body, acceptRejection = false, method = body === undefined ? 'GET' : 'POST' } = {}) {
@@ -28,12 +29,20 @@ export function createMyDocRequest({ token, baseUrl, fetcher = fetch, pause = wa
         (!['PATCH', 'DELETE'].includes(method) || !/^appointments\/[1-9]\d*$/.test(path))) {
       throw new Error('Unsupported MyDoc request method');
     }
+    const url = new URL(path, base);
+    if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname) || url.username || url.password) {
+      throw new Error('Unsupported MyDoc request URL');
+    }
+    url.search = new URLSearchParams(params).toString();
+    const sorted = new URLSearchParams(url.search);
+    sorted.sort();
+    const key = method === 'GET' ? JSON.stringify([url.pathname, sorted.toString(), acceptRejection]) : undefined;
+    if (key && reads.has(key)) return reads.get(key);
+    if (!key) reads.clear();
     const task = queue.then(async () => {
       const delay = 2_000 - (now() - lastRequest);
       if (delay > 0) await pause(Math.ceil(delay));
       lastRequest = now();
-      const url = new URL(path, base);
-      url.search = new URLSearchParams(params).toString();
       const response = await fetcher(url, {
         method,
         headers: {
@@ -52,6 +61,11 @@ export function createMyDocRequest({ token, baseUrl, fetcher = fetch, pause = wa
       return result;
     });
     queue = task.catch(() => {});
+    if (key) {
+      reads.set(key, task);
+      const remove = () => { if (reads.get(key) === task) reads.delete(key); };
+      void task.then(remove, remove);
+    }
     return task;
   };
 }

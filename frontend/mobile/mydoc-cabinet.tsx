@@ -90,7 +90,7 @@ export function useMyDocCabinet(session?: TestVisitSession) {
     ]).then(([branches, confirmedServices, scopedDoctors]) => {
       if (controller.signal.aborted) return;
       setNames({ code, value: { clinic: branches.find(({ id }) => id === branchId)?.name,
-        services: confirmedServices, doctors: scopedDoctors.flat().filter(({ id }) => id === staffId) } });
+        services: confirmedServices, doctors: scopedDoctors.flat() } });
     }).finally(() => clearTimeout(timeout));
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [code, branchId, staffId, serviceIds, catalogCycle]);

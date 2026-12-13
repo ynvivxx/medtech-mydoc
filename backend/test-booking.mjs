@@ -21,7 +21,7 @@ export function openTestBooking(request, visit, config, { now = Date.now } = {})
   const selection = { branchId, serviceId, staffId, day, time };
   const attempts = createSqliteBookingAttempts(file);
   const startsAt = Date.parse(day + 'T' + time + ':00+05:00');
-  const booking = createBooking({ request, attempts,
+  const booking = createBooking({ request, attempts, requireQuote: true,
     authorize: (session, _branch, input) => matchesCode(session) &&
       Object.entries(selection).every(([key, value]) => input[key] === value)
       ? { role: 'patient', patientId, countryId, sourceId, branchIds: [branchId] } : null,

@@ -41,11 +41,11 @@ async function fixture(t, existing) {
     const server = createCatalogServer(null, { booking: booking.http }).listen(0, '127.0.0.1');
     await once(server, 'listening');
     return {
-      async confirm() {
+      async confirm(quote = { quotedCost: null }) {
         const response = await fetch(`http://127.0.0.1:${server.address().port}/api/booking/confirm`, {
           method: 'POST', headers: { Authorization: 'Bearer ' + author, 'Content-Type': 'application/json' },
           body: JSON.stringify({ branchId: 7, serviceId: 101, staffId: 333, day: selected.day,
-            time: selected.time, attemptId: randomUUID(), patientId: 999 }),
+            time: selected.time, attemptId: randomUUID(), patientId: 999, ...quote }),
         });
         return response.json();
       },
@@ -79,4 +79,16 @@ test('лимит одной отправки сохраняется после �
     assert.deepEqual(await restarted.confirm(), { status: 'write_limit' });
     assert.equal(f.posts(), 1);
   } finally { await restarted.close(); }
+});
+
+test('контрольная запись требует явную цену и отклоняет устаревшую до расхода разрешения', async (t) => {
+  const f = await fixture(t, false);
+  const instance = await f.open();
+  try {
+    assert.deepEqual(await instance.confirm({}), { status: 'invalid' });
+    assert.deepEqual(await instance.confirm({ quotedCost: 10_000 }), { status: 'price_changed' });
+    assert.equal(f.posts(), 0);
+    assert.deepEqual(await instance.confirm(), { status: 'conflict' });
+    assert.equal(f.posts(), 1);
+  } finally { await instance.close(); }
 });

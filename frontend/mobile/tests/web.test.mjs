@@ -1000,7 +1000,7 @@ test('гость открывает окна напрямую со старта 
   await click(page, '25.12.2026');
   await page.getByLabel('Время начала').fill('09:00');
   await click(page, 'Далее');
-  await show(page, 'Визит не создан. Для отправки записи нужен подтверждённый вход пациента.');
+  await show(page, 'Для отправки нужен отдельный код записи пациента.');
   assert.equal(await button(page, 'Подтвердить запись').count(), 0);
   assert.ok(calls.some(({ name, params }) => name === 'services' && params.get('id') === String(service.id)));
   assert.ok(calls.some(({ name }) => name === 'bookingavailability'));
@@ -1247,7 +1247,7 @@ test('смена дат и повторная проверка учитываю�
   changed = true;
   await click(page, 'Далее');
   await show(page, 'Приём больше не помещается в свободное окно. Вернитесь и выберите другое время.');
-  await show(page, 'Визит не создан. Для отправки записи нужен подтверждённый вход пациента.');
+  await show(page, 'Для отправки нужен отдельный код записи пациента.');
   await page.goBack();
   await show(page, 'Свободные окна');
   await show(page, 'Длительность приёма: 60 мин');

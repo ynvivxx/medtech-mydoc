@@ -12,6 +12,7 @@ const protocolPath = path + '/protocol';
 const schedulePath = path + '/schedule';
 const contextPath = path + '/context';
 const paymentsPath = path + '/payments';
+const checkPath = paymentsPath + '/check';
 const examsPath = path + '/exams';
 const digest = (value) => createHash('sha256').update(value).digest();
 const validCode = /^[A-Za-z0-9_-]{43}$/;
@@ -100,11 +101,12 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
   const doctorProof = doctorCode ? digest(doctorCode) : null;
   const visits = new Map();
   for (const visit of [{ appointmentId, serviceId, day, time, duration }, ...additional]) {
-    if (!visit || ![visit.appointmentId, visit.serviceId, visit.duration].every(validId) ||
+    const assignedStaff = visit?.staffId === undefined ? staffId : visit.staffId;
+    if (!visit || ![visit.appointmentId, visit.serviceId, visit.duration, assignedStaff].every(validId) ||
         visits.has(visit.appointmentId) || !isDate(visit.day) || visit.duration > 86_400 ||
         !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(visit.time ?? '')) throw new Error('Invalid synthetic visit selection');
     const { appointmentId, serviceId, day, time, duration } = visit;
-    visits.set(appointmentId, { appointmentId, branchId, serviceId, staffId, day, time, duration });
+    visits.set(appointmentId, { appointmentId, branchId, serviceId, staffId: assignedStaff, day, time, duration });
   }
   const scheduleEnabled = visits.size > 1 || !!booking || journalDays.length > 0;
   const journal = journalDays.length ? createRoleReader({ request, maxPages: 5, visitDetails: true,
@@ -121,14 +123,15 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
     const result = await request('journal', { id: visit.appointmentId, branch_id: branchId, patient_id: patientId });
     const row = result?.Data?.[0];
     if (!completeJournal(result) || result.Data.length !== 1 || row?.id !== visit.appointmentId ||
-      !journalMatches(row, { branch_id: branchId, cl_id: patientId, master_id: staffId,
+      !journalMatches(row, { branch_id: branchId, cl_id: patientId, master_id: visit.staffId,
         service_ids: String(visit.serviceId), day: visit.day, time_from: visit.time }, visit.duration)) return null;
     return { ...visit, journalStatus: [1, 2, 3, 4, 5].includes(row.status) ? row.status : undefined,
       journalCost: myDocPrice(row.details.find(({ detail_status }) => detail_status === 1)?.cost) };
   }
 
   async function readVisitScope(role, bookingAccess = false) {
-    const checks = [...visits.values()].map(confirmVisit);
+    const allowed = [...visits.values()].filter((visit) => role === 'patient' || visit.staffId === staffId);
+    const checks = allowed.map(confirmVisit);
     if (booking) checks.push(booking.confirmedVisit({ assignedStaffId: bookingAccess ? undefined : staffId }));
     const results = await Promise.allSettled(checks);
     const days = await readJournalDays(role);
@@ -151,7 +154,7 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
     const distinct = [...new Map(confirmed.filter((visit) => !ambiguousIds.has(visit.appointmentId))
       .map((visit) => [visit.appointmentId, visit])).values()];
     distinct.sort((a, b) => a.day.localeCompare(b.day) || a.time.localeCompare(b.time));
-    const configuredIds = [...visits.keys()];
+    const configuredIds = allowed.map((visit) => visit.appointmentId);
     return { visits: distinct, unavailable: results.filter((result, index) =>
       !journalIds.has(configuredIds[index]) && (result.status === 'rejected' ||
         (index < configuredIds.length && !result.value))).length +
@@ -162,11 +165,11 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
     const midnight = Date.parse(visit.day + 'T00:00:00+05:00') / 1000;
     const [card, worktime] = await Promise.allSettled([
       request('patients', { id: patientId, branch_id: branchId, limit: 2 }),
-      request('worktime', { branch_id: branchId, doc_id: staffId, day: midnight, page: 1, limit: 20 }),
+      request('worktime', { branch_id: branchId, doc_id: visit.staffId, day: midnight, page: 1, limit: 20 }),
     ]);
     const cardConfirmed = card.status === 'fulfilled' && completeJournal(card.value) && card.value.Data.length === 1 &&
       card.value.Data[0]?.id === patientId && card.value.Data[0].branch_id === branchId;
-    const windows = worktime.status === 'fulfilled' ? doctorWorktime(worktime.value, { branchId, staffId, midnight }) : null;
+    const windows = worktime.status === 'fulfilled' ? doctorWorktime(worktime.value, { branchId, staffId: visit.staffId, midnight }) : null;
     return json(200, { cardConfirmed, windows });
   }
 
@@ -214,8 +217,39 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
     })) });
   }
 
+  async function readCheck(query, bookingAccess, json) {
+    const visitId = Number(query.get('appointmentId'));
+    const paymentId = Number(query.get('paymentId'));
+    if (query.size !== 2 || !validId(visitId) || !validId(paymentId) ||
+        query.get('appointmentId') !== String(visitId) || query.get('paymentId') !== String(paymentId)) {
+      return json(403, { status: 'forbidden' });
+    }
+    if (!visits.has(visitId)) {
+      if (!journal && !booking) return json(403, { status: 'forbidden' });
+      const scope = await readVisitScope('patient', bookingAccess);
+      if (!scope.visits.some((visit) => visit.appointmentId === visitId)) return json(403, { status: 'forbidden' });
+    }
+    const payment = await request('journalpayments', { branch_id: branchId, client_id: patientId,
+      record_id: visitId, status: 1, id: paymentId });
+    if (!completeJournal(payment) || payment.Data.length > 1 || payment.Data.some((row) =>
+      row.id !== paymentId || row.branch_id !== branchId || row.client_id !== patientId ||
+      row.record_id !== visitId || row.status !== 1)) throw new Error('Payment scope cannot be verified');
+    const checkId = payment.Data[0]?.check_id;
+    if (!validId(checkId)) return json(200, { check: null });
+    const result = await request('paymentchecks', { id: checkId, branch_id: branchId,
+      patient_id: patientId, status: 1, page: 1, limit: 2 });
+    const rows = result?.Data, pagination = result?.Pagination;
+    if (result?.IsSuccess !== true || !Array.isArray(rows) || rows.length > 1 ||
+        pagination?.Page !== 1 || pagination.TotalCount !== rows.length ||
+        (rows.length ? pagination.TotalPages !== 1 : ![0, 1].includes(pagination.TotalPages))) throw new Error('Check scope cannot be verified');
+    if (!rows.length) return json(200, { check: null });
+    const check = rows[0];
+    if (check.id !== checkId || check.branch_id !== branchId || check.patient_id !== patientId || check.status !== 1) throw new Error('Check scope cannot be verified');
+    return json(200, { check: { id: check.id, number: typeof check.number === 'string' ? check.number : undefined, amount: myDocPrice(check.money) } });
+  }
+
   return {
-    matches: (url) => [path, protocolPath, schedulePath, contextPath, paymentsPath, examsPath].includes(url),
+    matches: (url) => [path, protocolPath, schedulePath, contextPath, paymentsPath, checkPath, examsPath].includes(url),
     async handle(req, url, json) {
       const writing = url === protocolPath;
       if (req.method !== (writing ? 'POST' : 'GET')) return json(405, { status: 'unavailable' });
@@ -228,6 +262,10 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
       if (!role) return json(401, { status: 'forbidden' });
       if ((writing || url === contextPath) && role !== 'doctor') return json(403, { status: 'forbidden' });
       const query = new URLSearchParams(req.url?.split('?', 2)[1]);
+      if (url === checkPath) {
+        if (role !== 'patient') return json(403, { status: 'forbidden' });
+        try { return await readCheck(query, bookingAccess, json); } catch { return json(503, { status: 'unavailable' }); }
+      }
       if (url === examsPath) {
         if (role !== 'patient' || query.size) return json(403, { status: 'forbidden' });
         if (!exams) return json(404, { status: 'unavailable' });
@@ -262,6 +300,7 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
           query.get('appointmentId') !== String(Number(query.get('appointmentId'))))) return json(403, { status: 'forbidden' });
       const requestedId = query.size ? Number(query.get('appointmentId')) : appointmentId;
       const selected = visits.get(requestedId);
+      if (selected && role === 'doctor' && selected.staffId !== staffId) return json(403, { status: 'forbidden' });
       if (!selected && !booking && !journal) return json(403, { status: 'forbidden' });
       if (url === contextPath && (!scheduleEnabled || !query.size)) return json(403, { status: 'forbidden' });
       const protocolKey = [branchId, requestedId, patientId];

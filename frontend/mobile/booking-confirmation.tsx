@@ -54,7 +54,7 @@ async function requestBooking(session: string, method: 'confirm' | 'reconcile', 
 type ConfirmationProps = {
   session: string; selection: Selection; available: boolean;
   onOpenVisits?: () => void; onOpenVisit?: (appointmentId: number) => void;
-  onRefreshQuote?: () => void;
+  onRefreshQuote?: () => void; onChooseTime?: () => void;
 };
 
 export function BookingConfirmation(props: ConfirmationProps) {
@@ -63,7 +63,7 @@ export function BookingConfirmation(props: ConfirmationProps) {
   return <Confirmation key={mountKey} {...props} />;
 }
 
-function Confirmation({ session, selection, available, onOpenVisits, onOpenVisit, onRefreshQuote }: ConfirmationProps) {
+function Confirmation({ session, selection, available, onOpenVisits, onOpenVisit, onRefreshQuote, onChooseTime }: ConfirmationProps) {
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>();
   const locked = useRef(false);
@@ -114,6 +114,8 @@ function Confirmation({ session, selection, available, onOpenVisits, onOpenVisit
       setOutcome(undefined);
     }} />}
     {canCheck && <Action label="Проверить статус записи" disabled={pending} onPress={() => void act('reconcile')} />}
+    {onChooseTime && (outcome?.status === 'cancelled' || outcome?.status === 'conflict') &&
+      <Action label="Выбрать время заново" disabled={pending} onPress={onChooseTime} />}
     {onOpenVisits && outcome?.status === 'confirmed' && <Action label="Открыть мои визиты" onPress={onOpenVisits} />}
     {onOpenVisit && outcome?.status === 'confirmed' && <Action label="Открыть визит" onPress={() => onOpenVisit(outcome.appointmentId)} />}
   </>;

@@ -390,7 +390,7 @@ export function VisitDetailsScreen({
                 >
                   <View style={styles.primaryBtnInner}>
                     <Text style={[styles.primaryBtnText, (saving || conflict || !validDraft) && styles.primaryBtnDisabled]}>
-                      {saving ? 'Подписываем…' : 'Подписать протокол'}
+                      {saving ? 'Сохраняем протокол…' : 'Сохранить протокол'}
                     </Text>
                   </View>
                 </LiquidGlassSurface>
