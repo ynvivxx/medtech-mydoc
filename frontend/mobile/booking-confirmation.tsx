@@ -53,6 +53,7 @@ async function requestBooking(session: string, method: 'confirm' | 'reconcile', 
 
 type ConfirmationProps = {
   session: string; selection: Selection; available: boolean;
+  confirmedAppointmentId?: number; onConfirmed?: (appointmentId: number) => void;
   onOpenVisits?: () => void; onOpenVisit?: (appointmentId: number) => void;
   onRefreshQuote?: () => void; onChooseTime?: () => void;
 };
@@ -63,9 +64,12 @@ export function BookingConfirmation(props: ConfirmationProps) {
   return <Confirmation key={mountKey} {...props} />;
 }
 
-function Confirmation({ session, selection, available, onOpenVisits, onOpenVisit, onRefreshQuote, onChooseTime }: ConfirmationProps) {
+function Confirmation({ session, selection, available, confirmedAppointmentId, onConfirmed,
+  onOpenVisits, onOpenVisit, onRefreshQuote, onChooseTime }: ConfirmationProps) {
   const [pending, setPending] = useState(false);
-  const [outcome, setOutcome] = useState<Outcome>();
+  const [latestOutcome, setOutcome] = useState<Outcome>();
+  const outcome: Outcome | undefined = latestOutcome ??
+    (confirmedAppointmentId ? { status: 'confirmed', appointmentId: confirmedAppointmentId } : undefined);
   const locked = useRef(false);
   const attempt = useRef<string>(undefined);
   const [localError, setLocalError] = useState(false);
@@ -76,7 +80,9 @@ function Confirmation({ session, selection, available, onOpenVisits, onOpenVisit
     setLocalError(false);
     try {
       attempt.current ??= randomUUID();
-      setOutcome(await requestBooking(session, method, selection, attempt.current));
+      const result = await requestBooking(session, method, selection, attempt.current);
+      setOutcome(result);
+      if (result.status === 'confirmed') onConfirmed?.(result.appointmentId);
     } catch {
       setLocalError(true);
     } finally {

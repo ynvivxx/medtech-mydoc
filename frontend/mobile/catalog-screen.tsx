@@ -6,7 +6,7 @@ import { Action, Icon, Page, PageHeader, ui, type IconName } from './ui';
 import { EmptyStateView } from './src/components/ui';
 import { BookingConfirmation } from './booking-confirmation';
 import { MyDocCodeForm } from './mydoc-code-form';
-import type { TestVisitSession } from './test-visit';
+import type { TestBooking, TestVisitSession } from './test-visit';
 import { formatMyDocMoney, servicePriceLabel, type MyDocPrice } from './mydoc-price';
 
 export type CatalogBranch = { id: number; name: string } & MyDocPrice;
@@ -423,10 +423,11 @@ type VisitSelection = { branchId: number; serviceId: number; staffId: number; da
 type WindowSelection = {
   branch: CatalogBranch; service: CatalogBranch; staff: CatalogBranch; bookingSession?: string;
   testReceipt?: VisitSelection;
-  testBooking?: VisitSelection & { canSubmit: boolean };
+  testBooking?: TestBooking;
   testBookingCode?: string;
   onOpenTestVisit?: () => void;
   onBookingLogin?: (session: TestVisitSession) => void;
+  onBookingConfirmed?: (appointmentId: number) => void;
   onOpenApprovedBooking?: () => void;
   onOpenVisits?: () => void;
   onOpenVisit?: (appointmentId: number) => void;
@@ -470,7 +471,7 @@ export function CatalogWindows({ onBack, onReview, review, draft, onDraftChange,
 }
 
 function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, onOpenTestVisit, testBooking, testBookingCode,
-  onBookingLogin, onOpenApprovedBooking, onOpenVisits, onOpenVisit, bottomTabs,
+  onBookingLogin, onBookingConfirmed, onOpenApprovedBooking, onOpenVisits, onOpenVisit, bottomTabs,
   date, time, onTime, knownDates, onDates, onDate, onBack, onReview, review }: WindowSelection & {
   date?: string;
   time: string;
@@ -505,7 +506,7 @@ function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, on
   if (review) return <BookingReview branch={branch} service={service} staff={staff} path={windowPath}
     bookingSession={bookingSession} signedIn={!!testReceipt} testReceipt={relatedVisit} onOpenTestVisit={onOpenTestVisit}
     testBooking={testBooking} testBookingCode={testBookingCode} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit}
-    onBookingLogin={onBookingLogin} onOpenApprovedBooking={onOpenApprovedBooking}
+    onBookingLogin={onBookingLogin} onBookingConfirmed={onBookingConfirmed} onOpenApprovedBooking={onOpenApprovedBooking}
     day={review.day} time={review.time} onBack={onBack} bottomTabs={bottomTabs} />;
 
   const currentDay = date ?? availability?.day;
@@ -569,7 +570,7 @@ function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, on
 }
 
 function BookingReview({ branch, service, staff, bookingSession, signedIn, testReceipt, onOpenTestVisit, testBooking, testBookingCode,
-  onBookingLogin, onOpenApprovedBooking, onOpenVisits, onOpenVisit, bottomTabs,
+  onBookingLogin, onBookingConfirmed, onOpenApprovedBooking, onOpenVisits, onOpenVisit, bottomTabs,
   path, day, time, onBack }: WindowSelection & {
   path: string;
   day: string;
@@ -582,6 +583,7 @@ function BookingReview({ branch, service, staff, bookingSession, signedIn, testR
   const available = state.kind === 'ready' && state.availability?.day === day && timeFits(state.availability, time);
   const sameDoctor = testBooking?.branchId === branch.id && testBooking.serviceId === service.id && testBooking.staffId === staff.id;
   const control = sameDoctor && testBooking.day === day && testBooking.time === time ? testBooking : undefined;
+  const confirmedAppointmentId = control?.status === 'confirmed' ? control.appointmentId : undefined;
   const selection = { branchId: branch.id, serviceId: service.id, staffId: staff.id, day, time,
     quotedCost: state.kind === 'ready' ? state.availability?.cost ?? null : null };
 
@@ -590,11 +592,11 @@ function BookingReview({ branch, service, staff, bookingSession, signedIn, testR
       badge="MyDoc" onBack={onBack} bottomTabs={bottomTabs}>
       <Text style={ui.body}>{staff.name} · {day.split('-').reverse().join('.')}, {time} (UTC+5)</Text>
       {state.kind === 'ready' && <Text style={ui.body}>{doctorPriceLabel(state.availability?.cost)}</Text>}
-      {state.kind === 'ready' ? (
+      {!confirmedAppointmentId && (state.kind === 'ready' ? (
         <Text style={ui.body}>{available
           ? 'По последнему ответу MyDoc приём помещается в свободное окно.'
           : 'Приём больше не помещается в свободное окно. Вернитесь и выберите другое время.'}</Text>
-      ) : <CatalogStatus state={state} retry={retry} empty="Нет данных о доступности." />}
+      ) : <CatalogStatus state={state} retry={retry} empty="Нет данных о доступности." />)}
       {testReceipt?.day === day && testReceipt.time === time && onOpenTestVisit ?
         <Action label="Открыть подтверждённый визит MyDoc" onPress={onOpenTestVisit} /> :
         control && testBookingCode ? <>
@@ -602,6 +604,7 @@ function BookingReview({ branch, service, staff, bookingSession, signedIn, testR
             ? 'Отправка разрешена только для этого тестового визита.'
             : 'Для выбранного тестового визита доступна проверка статуса.'}</Text>
           <BookingConfirmation session={testBookingCode} available={available && control.canSubmit}
+            confirmedAppointmentId={confirmedAppointmentId} onConfirmed={onBookingConfirmed}
             onRefreshQuote={retry} onChooseTime={onBack} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit} selection={selection} />
         </> : bookingSession ? <BookingConfirmation session={bookingSession} available={available}
         onRefreshQuote={retry} onChooseTime={onBack} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit} selection={selection} />
