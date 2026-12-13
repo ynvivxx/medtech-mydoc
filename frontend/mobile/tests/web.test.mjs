@@ -67,7 +67,7 @@ function installFixture(overrides = {}) {
       });
       const standard = {
         branches: () => offset([branch], 1),
-        services: () => offset([service], 1),
+        services: () => offset([{ ...service, duration: 1800 }], 1),
         bookingservices: () => ({ Data: { services: [service] } }),
         bookingstaff: () => ({ Data: [staff] }),
         bookingavailability: () => {
@@ -177,6 +177,7 @@ test('контрольная запись: каталог, один synthetic PO
       const success = (Data, Pagination = null) => Response.json({ IsSuccess: true, Data, Pagination });
       if (name === 'branches') return success([branch], { Page: 1, Limit: 100, TotalCount: 1, TotalPages: 1 });
       if (name === 'bookingstaff') return success([staff]);
+      if (name === 'services') return success([{ id: 101, branch_id: branch.id, duration: 1800 }]);
       if (name === 'bookingavailability') return success({ date: day2, master_id: 333, service_ids: [101],
         min_duration: 1800, slots: [{ from: 32400, to: 36000, from_time: '09:00', to_time: '10:00' }] });
       if (name === 'appointments') {
@@ -300,6 +301,8 @@ test('кабинет врача: расписание MyDoc и отдельны�
   const next = live ? JSON.parse(process.env.MYDOC_TEST_VISIT_ADDITIONAL)[0] : {
     appointmentId: 19, serviceId: 10, day: '2026-12-13', time: '08:00', duration: 1800,
   };
+  const nextDate = next.day.split('-').reverse().join('.');
+  const nextLabel = nextDate + ', ' + next.time;
   const code = randomBytes(32).toString('base64url');
   const doctorCode = randomBytes(32).toString('base64url');
   const calls = [];
@@ -341,9 +344,11 @@ test('кабинет врача: расписание MyDoc и отдельны�
     await show(page, heading);
     await show(page, 'MyDoc · тестовый доступ');
     if (access === doctorCode) {
-      await show(page, 'На эту дату приёмов нет');
-      await screenshot(page, '13-empty-schedule');
-      await click(page, '13.12.2026');
+      if (!live) {
+        await show(page, 'На эту дату приёмов нет');
+        await screenshot(page, '13-empty-schedule');
+      }
+      await click(page, nextDate);
       if (!live) await show(page, 'Рабочее время: 08:00–13:00, 14:00–20:00');
       await screenshot(page, '07-doctor-schedule');
       await click(page, 'Пациенты');
@@ -352,10 +357,10 @@ test('кабинет врача: расписание MyDoc и отдельны�
       await screenshot(page, '08-patient-card');
     } else {
       await click(page, 'Медкарта');
-      await show(page, /13\.12\.2026, 08:00/);
+      await show(page, nextLabel);
       await screenshot(page, '06-medical-record');
     }
-    await click(page, /13\.12\.2026, 08:00/);
+    await page.getByRole('button', { name: nextLabel }).click();
     return page;
   }
   const doctor = await enter(doctorCode, 'Расписание');
@@ -407,6 +412,9 @@ for (const live of [false, true]) {
         appointmentId: 18, patientId: 303, branchId: 4, staffId: 22, serviceId: 10,
         day: '2026-12-12', time: '08:00', duration: 1800,
       };
+      const dateLabel = visit.day.split('-').reverse().join('.');
+      const visitLabel = dateLabel + ', ' + visit.time;
+      const visitButton = (target) => target.getByRole('button', { name: visitLabel });
       const calls = [];
       const upstream = live ? createMyDocRequest({ token: process.env.MYDOC_API_TOKEN,
         baseUrl: 'https://api.my-doc.kz/api/' }) : async () => ({ IsSuccess: true,
@@ -481,7 +489,7 @@ for (const live of [false, true]) {
         await click(page, 'Открыть подтверждённый визит MyDoc');
       } else {
         await click(page, 'Визиты');
-        await click(page, /12\.12\.2026, 08:00/);
+        await visitButton(page).click();
       }
       await show(page, 'Заключение пока не добавлено');
       assert.equal(await button(page, 'Заполнить протокол').count(), 0);
@@ -489,12 +497,11 @@ for (const live of [false, true]) {
       const doctor = await open(t);
       await enter(doctor, doctorCode);
       await show(doctor, 'Расписание');
-      await click(doctor, '12.12.2026');
-      await click(doctor, /12\.12\.2026, 08:00/);
-      await show(doctor, '12.12.2026, 08:00 (UTC+5)');
+      await click(doctor, dateLabel);
+      await visitButton(doctor).click();
+      await show(doctor, visitLabel + ' (UTC+5)');
       await back(doctor);
-      await button(doctor, /12\.12\.2026, 08:00/).waitFor();
-      await click(doctor, /12\.12\.2026, 08:00/);
+      await visitButton(doctor).click();
       await click(doctor, 'Заполнить протокол');
       await doctor.getByLabel('Заключение', { exact: true }).fill('Контрольный учебный текст');
       await doctor.route('**/api/booking/test-visit/protocol?*', async (route) => {
@@ -751,7 +758,7 @@ test('гость открывает окна напрямую со старта 
   await click(page, 'Далее');
   await show(page, 'Визит не создан. Для отправки записи нужен подтверждённый вход пациента.');
   assert.equal(await button(page, 'Подтвердить запись').count(), 0);
-  assert.equal(calls.some(({ name }) => name === 'services'), false);
+  assert.ok(calls.some(({ name, params }) => name === 'services' && params.get('id') === String(service.id)));
   assert.ok(calls.some(({ name }) => name === 'bookingavailability'));
   assert.ok(calls.every(({ method }) => method === 'GET'));
 });
@@ -970,13 +977,13 @@ test('при сбое открытый каталог очищает снимо�
 test('смена дат и повторная проверка учитывают новые длительность и окна', async (t) => {
   let changed = false;
   installFixture({
+    services: (_url, offset) => offset([{ ...service, duration: changed ? 3600 : 1800 }], 1),
     bookingavailability: (url, _offset, standard) => {
       const payload = standard();
       if (url.searchParams.get('datetime') === day2) {
         payload.Data.slots = [];
         payload.Data.available_dates = [];
       }
-      if (changed) payload.Data.min_duration = 3600;
       return payload;
     },
   });

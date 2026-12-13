@@ -58,6 +58,7 @@ function fixture(t, {
         if (route === 'bookingstaff') return success([{ id: 22, fullname: 'Контрольный специалист', duration: staffDuration, cost }]);
         if (route === 'bookingavailability') return success({ date: query.datetime, master_id: 22,
           service_ids: [10], min_duration: duration, slots: slots() });
+        if (route === 'services') return success([{ id: 10, branch_id: Number(query.branch_id), duration }]);
         if (route === 'appointments') return post(body);
         if (route === 'journal') return journal(query);
         throw new Error('Unexpected route');
@@ -90,12 +91,12 @@ test('проверяет окно, отправляет один POST и под�
   assert.deepEqual(first, { status: 'confirmed', appointmentId: 18 });
   assert.deepEqual(second, first);
   assert.deepEqual(calls.map(({ route, method }) => [route, method]), [
-    ['branches','GET'], ['bookingstaff','GET'], ['bookingavailability','GET'], ['appointments','POST'], ['journal','GET'],
+    ['branches','GET'], ['bookingstaff','GET'], ['bookingavailability','GET'], ['services','GET'], ['appointments','POST'], ['journal','GET'],
   ]);
   assert.equal(calls[2].query.datetime, selection.day);
-  assert.deepEqual(calls[3].body, { branch_id: 4, master_id: 22, service_ids: '10',
+  assert.deepEqual(calls[4].body, { branch_id: 4, master_id: 22, service_ids: '10',
     day: selection.day, time_from: selection.time, country_id: 1, source: 21, cl_id: 303 });
-  assert.deepEqual(calls[4].query, { branch_id: '4', patient_id: '303', id: '18' });
+  assert.deepEqual(calls[5].query, { branch_id: '4', patient_id: '303', id: '18' });
 });
 
 test('сверяет дату клиники и секунды в журнале, включая конец суток', () => {

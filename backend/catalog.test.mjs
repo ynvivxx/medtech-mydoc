@@ -191,6 +191,7 @@ test('читает выбранного врача и окно для точно
   const { url, calls } = await start(t, [
     success([{ id: 4, name: 'Филиал' }]),
     success([doctor]), success([doctor]), success(data),
+    success([{ id: 10, branch_id: 4, duration: 1800 }]),
   ]);
   const base = url + '/api/branches/4/online-services/10/staff';
   assert.deepEqual(await (await fetch(base)).json(), {
@@ -205,6 +206,7 @@ test('читает выбранного врача и окно для точно
     '/api/bookingstaff?branch_id=4&service_ids=10',
     '/api/bookingstaff?branch_id=4&service_ids=10',
     '/api/bookingavailability?branch_id=4&service_ids=10&staff_id=22',
+    '/api/services?branch_id=4&id=10',
   ]);
 });
 
@@ -306,7 +308,7 @@ test('отклоняет неверный номер, несовпадающий
   assert.deepEqual(await (await fetch(path)).json(), { branches: [...a, ...b] });
 });
 
-test('берёт длительность из последней доступности и объединяет параллельные одинаковые чтения', async () => {
+test('перечитывает длительность выбранной услуги и объединяет параллельные одинаковые чтения', async () => {
   const calls = [];
   let latestDuration = 1800;
   const catalog = createCatalog({
@@ -316,14 +318,15 @@ test('берёт длительность из последней доступн
         return { Data: [{ id: 4, name: 'Филиал' }], Pagination: { TotalPages: 1, TotalCount: 1, Page: 1, Limit: 100 } };
       }
       if (path === 'bookingstaff') return { Data: [{ id: 22, fullname: 'Врач', duration: 600 }] };
+      if (path === 'services') return { Data: [{ id: 10, branch_id: 4, duration: latestDuration }] };
       assert.equal(path, 'bookingavailability');
-      return { Data: { date: '2026-12-12', master_id: 22, service_ids: [10], min_duration: latestDuration,
+      return { Data: { date: '2026-12-12', master_id: 22, service_ids: [10], min_duration: 900,
         slots: [{ from: 30600, to: 31500, from_time: '08:30', to_time: '08:45' }] } };
     },
   });
   const read = () => catalog.windows(4, 10, 22, '2026-12-12');
   const result = await Promise.all(Array.from({ length: 5 }, read));
-  assert.deepEqual(calls, ['branches', 'bookingstaff', 'bookingavailability']);
+  assert.deepEqual(calls, ['branches', 'bookingstaff', 'bookingavailability', 'services']);
   assert.ok(result.every(({ durationSeconds }) => durationSeconds === 1800));
   latestDuration = null;
   assert.equal((await read()).durationSeconds, null);

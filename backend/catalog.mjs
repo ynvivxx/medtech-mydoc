@@ -210,9 +210,17 @@ export function createCatalog(options) {
       if (!Array.isArray(dates) || !dates.every(isDate) || (day === null && dates.length !== 0)) {
         throw new Error('MyDoc вернул неверные доступные дни.');
       }
-      const duration = Data.min_duration ?? null;
-      if (duration !== null && (!Number.isSafeInteger(duration) || duration <= 0 || duration > 86_400)) {
-        throw new Error('MyDoc вернул неверную длительность услуги.');
+      let duration = null;
+      if (Data.slots.length > 0) {
+        const { Data: services } = await request('services', { branch_id: branchId, id: serviceId });
+        if (!Array.isArray(services) || services.length !== 1 ||
+            services[0]?.id !== serviceId || services[0]?.branch_id !== branchId) {
+          throw new Error('MyDoc не подтвердил выбранную услугу.');
+        }
+        duration = services[0].duration ?? null;
+        if (duration !== null && (!Number.isSafeInteger(duration) || duration <= 0 || duration > 86_400)) {
+          throw new Error('MyDoc вернул неверную длительность услуги.');
+        }
       }
       return {
         branchId, serviceId, staffId, date: day, timeZone: 'Asia/Almaty',

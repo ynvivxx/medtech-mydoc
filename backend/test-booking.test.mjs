@@ -21,6 +21,7 @@ async function fixture(t, existing) {
     const success = (Data, Pagination = null) => ({ IsSuccess: true, Data, Pagination });
     if (route === 'branches') return success([{ id: 7, name: 'Филиал' }], { Page: 1, Limit: 100, TotalCount: 1, TotalPages: 1 });
     if (route === 'bookingstaff') return success([{ id: 333, fullname: 'Врач', duration: 1800 }]);
+    if (route === 'services') return success([{ id: 101, branch_id: 7, duration: 1800 }]);
     if (route === 'bookingavailability') return success({ date: params.datetime, master_id: 333, service_ids: [101],
       min_duration: 1800, slots: [{ from: 32400, to: 39600, from_time: '09:00', to_time: '11:00' }] });
     if (route === 'journal') {

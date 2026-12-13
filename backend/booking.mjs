@@ -151,7 +151,7 @@ export function createBooking(options) {
       const repeated = existing && await repeatExisting(selectionContext, existing);
       if (repeated) return repeated;
       const availability = await catalog.windows(branchId, serviceId, staffId, day);
-      if (!availability || availability.date !== day) return { status: 'conflict' };
+      if (!availability || availability.date !== day || availability.windows.length === 0) return { status: 'conflict' };
       duration = availability.durationSeconds;
       if (!id(duration)) return { status: 'duration_unavailable' };
       const start = seconds(time);
