@@ -43,9 +43,12 @@ export function openTestBooking(request, visit, config, { now = Date.now } = {})
       return { ...selection, canSubmit: !attempts.hasDispatched() && startsAt > now() && result.status === 'no_attempt',
         status: result.status, ...(result.status === 'confirmed' ? { appointmentId: result.appointmentId } : {}) };
     },
-    async details(session, appointmentId) {
-      const result = await booking.reconcile(session, { ...selection, attemptId: randomUUID() });
-      if (result.status !== 'confirmed' || result.appointmentId !== appointmentId) return null;
+    async confirmedVisit({ assignedStaffId, appointmentId } = {}) {
+      if (assignedStaffId !== undefined && assignedStaffId !== staffId) return null;
+      const result = await booking.reconcile(code, { ...selection, attemptId: randomUUID() });
+      if (result.status !== 'confirmed' ||
+          (appointmentId !== undefined && result.appointmentId !== appointmentId)) return null;
+      appointmentId = result.appointmentId;
       const journal = await request('journal', { id: appointmentId, branch_id: branchId, patient_id: patientId });
       const row = journal?.Data?.[0];
       const detail = row?.details?.find(({ detail_status }) => detail_status === 1);

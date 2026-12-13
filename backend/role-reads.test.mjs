@@ -75,6 +75,23 @@ test('не возвращает часть журнала, если следую
   assert.equal(calls[1][1].cursor, 'page-2');
 });
 
+test('приводит секунды внутри дня к Unix-времени и отклоняет чужой день или бизнес-отказ', async () => {
+  const midnight = Date.parse(day + 'T00:00:00+05:00') / 1000;
+  let response = { IsSuccess: true, Data: [{ ...row, day: midnight, timefrom: 37_800 }],
+    Pagination: { TotalCount: 1, HasMore: false } };
+  const reader = createRoleReader({
+    authorize: async () => ({ role: 'patient', patientId: 303, branchIds: [4] }),
+    request: async () => response,
+  });
+  const read = () => reader.appointments('patient', { day, branchId: 4 });
+  assert.deepEqual(await read(), { status: 'ready', appointments: [{ id: 81, branchId: 4, timeFrom: time, status: 1 }] });
+  response.Data[0].day = midnight + 86_400;
+  assert.deepEqual(await read(), { status: 'unavailable' });
+  response.Data[0].day = day;
+  response.IsSuccess = false;
+  assert.deepEqual(await read(), { status: 'unavailable' });
+});
+
 test('проверяет полноту журнала по общему числу записей на всех страницах', async () => {
   const authorize = async () => ({ role: 'doctor', staffId: 22, branchIds: [4] });
   const results = [

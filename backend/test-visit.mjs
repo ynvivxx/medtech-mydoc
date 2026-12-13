@@ -3,7 +3,7 @@ import { isAbsolute } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseDemoProtocol } from '../frontend/mobile/demo.ts';
 import { completeJournal, journalMatches } from './booking.mjs';
-import { isDate, myDocPrice } from './catalog.mjs';
+import { isDate, myDocPrice, MyDocHttpError } from './catalog.mjs';
 import { openTestBooking } from './test-booking.mjs';
 
 const path = '/api/booking/test-visit';
@@ -100,7 +100,7 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
     const { appointmentId, serviceId, day, time, duration } = visit;
     visits.set(appointmentId, { appointmentId, branchId, serviceId, staffId, day, time, duration });
   }
-  const scheduleEnabled = visits.size > 1;
+  const scheduleEnabled = visits.size > 1 || !!booking;
 
   async function confirmVisit(visit) {
     const result = await request('journal', { id: visit.appointmentId, branch_id: branchId, patient_id: patientId });
@@ -113,15 +113,19 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
   }
 
   async function readSchedule(json) {
-    const results = await Promise.allSettled([...visits.values()].map(confirmVisit));
+    const checks = [...visits.values()].map(confirmVisit);
+    if (booking) checks.push(booking.confirmedVisit({ assignedStaffId: staffId }));
+    const results = await Promise.allSettled(checks);
     const confirmed = results.flatMap((result) => result.status === 'fulfilled' && result.value ? [{ ...result.value,
+      journalCost: myDocPrice(result.value.journalCost),
       hasLocalProtocol: !!protocols?.read([branchId, result.value.appointmentId, patientId]).fields }] : []);
-    confirmed.sort((a, b) => a.day.localeCompare(b.day) || a.time.localeCompare(b.time));
-    return json(200, { visits: confirmed, unavailable: visits.size - confirmed.length });
+    const distinct = [...new Map(confirmed.map((visit) => [visit.appointmentId, visit])).values()];
+    distinct.sort((a, b) => a.day.localeCompare(b.day) || a.time.localeCompare(b.time));
+    return json(200, { visits: distinct, unavailable: results.filter((result, index) =>
+      result.status === 'rejected' || (index < visits.size && !result.value)).length });
   }
 
   async function readContext(visit, json) {
-    if (!await confirmVisit(visit)) return json(409, { status: 'unknown' });
     const midnight = Date.parse(visit.day + 'T00:00:00+05:00') / 1000;
     const [card, worktime] = await Promise.allSettled([
       request('patients', { id: patientId, branch_id: branchId, limit: 2 }),
@@ -165,26 +169,26 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
       const query = new URLSearchParams(req.url?.split('?', 2)[1]);
       if (url === paymentsPath) {
         if (role !== 'patient' || query.size) return json(403, { status: 'forbidden' });
-        try { return await readPayments(json); } catch { return json(503, { status: 'unavailable' }); }
+        try {
+          return await readPayments(json);
+        } catch (error) {
+          if (error instanceof MyDocHttpError && [401, 403].includes(error.status)) {
+            return json(403, { status: 'forbidden' });
+          }
+          return json(503, { status: 'unavailable' });
+        }
       }
       if (url === schedulePath) {
         return scheduleEnabled && !query.size ? readSchedule(json) : json(403, { status: 'forbidden' });
       }
-      const selected = query.size ? visits.get(Number(query.get('appointmentId'))) : visits.get(appointmentId);
       if (query.size && (query.size !== 2 || query.get('branchId') !== String(branchId) ||
           !validId(Number(query.get('appointmentId'))) ||
           query.get('appointmentId') !== String(Number(query.get('appointmentId'))))) return json(403, { status: 'forbidden' });
-      if (!selected) {
-        if (!bookingAccess || url !== path) return json(403, { status: 'forbidden' });
-        try {
-          const confirmed = await booking.details(access, Number(query.get('appointmentId')));
-          return confirmed ? json(200, { status: 'confirmed', ...confirmed,
-            journalCost: myDocPrice(confirmed.journalCost), role, protocol: { fields: null, revision: 0 } }) :
-            json(403, { status: 'forbidden' });
-        } catch { return json(503, { status: 'unavailable' }); }
-      }
+      const requestedId = query.size ? Number(query.get('appointmentId')) : appointmentId;
+      const selected = visits.get(requestedId);
+      if (!selected && !booking) return json(403, { status: 'forbidden' });
       if (url === contextPath && (!scheduleEnabled || !query.size)) return json(403, { status: 'forbidden' });
-      const protocolKey = [branchId, selected.appointmentId, patientId];
+      const protocolKey = [branchId, requestedId, patientId];
       let draft;
       if (writing) {
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return json(415, { status: 'invalid' });
@@ -192,14 +196,17 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
         if (!draft) return json(400, { status: 'invalid' });
       }
       try {
-        if (url === contextPath) return await readContext(selected, json);
-        const confirmed = await confirmVisit(selected);
-        if (!confirmed) return json(409, { status: 'unknown' });
+        const confirmed = selected ? await confirmVisit(selected) : await booking?.confirmedVisit({
+          appointmentId: requestedId, assignedStaffId: bookingAccess && url === path ? undefined : staffId,
+        });
+        if (!confirmed) return selected ? json(409, { status: 'unknown' }) : json(403, { status: 'forbidden' });
+        if (url === contextPath) return await readContext(confirmed, json);
         if (draft && !protocols.save(protocolKey, draft.fields, draft.revision)) {
           return json(409, { status: 'protocol_conflict' });
         }
-        return json(200, { status: 'confirmed', ...confirmed, role, ...(scheduleEnabled ? { scheduleEnabled } : {}),
-          ...(bookingAccess ? { booking: await booking.state(access) } : {}),
+        return json(200, { status: 'confirmed', ...confirmed, journalCost: myDocPrice(confirmed.journalCost),
+          role, ...(scheduleEnabled ? { scheduleEnabled } : {}),
+          ...(bookingAccess && selected ? { booking: await booking.state(access) } : {}),
           protocol: protocols?.read(protocolKey) ?? { fields: null, revision: 0 } });
       } catch {
         return json(503, { status: 'unavailable' });

@@ -25,6 +25,7 @@ import {
 import { LiquidGlassSurface, SmartAvatar, StatusBadge } from '../components/ui';
 import { exportDemoProtocol } from '../../protocol-export';
 import { openDemoCalendar } from '../../demo-calendar';
+import { VisitQuestions } from '../../visit-questions';
 import { FONTS, LIQUID_THEME, RADIUS, SPACING, TYPOGRAPHY } from '../theme/tokens';
 
 export function VisitDetailsScreen({
@@ -39,6 +40,7 @@ export function VisitDetailsScreen({
   onHistory,
   onBack,
   onDraftDirty,
+  sharedCode,
 }: {
   role: 'patient' | 'doctor';
   clinic: Clinic;
@@ -51,6 +53,7 @@ export function VisitDetailsScreen({
   onHistory: (id: string) => void;
   onBack: () => void;
   onDraftDirty: (dirty: boolean) => void;
+  sharedCode?: string;
 }) {
   const insets = useSafeAreaInsets();
   const [editing, setEditing] = useState(false);
@@ -169,6 +172,7 @@ export function VisitDetailsScreen({
 
             {!isDoctor && upcoming && (
               <View style={styles.calendarBox}>
+                {!!sharedCode && <Text style={styles.cardHeading}>Подготовка к визиту</Text>}
                 <LiquidGlassSurface
                   variant="glass"
                   radius={12}
@@ -197,6 +201,8 @@ export function VisitDetailsScreen({
                     Не удалось открыть системный календарь.
                   </Text>
                 )}
+                {!!sharedCode && <VisitQuestions key={sharedCode} code={sharedCode}
+                  server={process.env.EXPO_PUBLIC_CATALOG_URL ?? 'demo'} branchId={clinic.id} appointmentId={visit.id} />}
               </View>
             )}
           </View>

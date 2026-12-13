@@ -468,6 +468,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
         <VisitDetailsScreen
           key={visit.id}
           role={role}
+          sharedCode={sharedCode}
           clinic={clinic}
           visit={visit}
           history={clinicVisits.filter((item) => item.id !== visit.id)}

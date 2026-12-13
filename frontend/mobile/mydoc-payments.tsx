@@ -10,25 +10,38 @@ const server = process.env.EXPO_PUBLIC_CATALOG_URL?.replace(/\/+$/, '');
 
 export function MyDocPayments({ code, onBack }: { code: string; onBack: () => void }) {
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [state, setState] = useState<'loading' | 'ready' | 'network' | 'unavailable' | 'forbidden'>('loading');
   const [payments, setPayments] = useState<Payment[]>([]);
   useEffect(() => {
     const controller = new AbortController();
-    const timeout = setTimeout(() => { setState('error'); controller.abort(); }, 20_000);
+    const timeout = setTimeout(() => { setState('network'); controller.abort(); }, 20_000);
+    setState('loading');
     fetch(server + '/api/booking/test-visit/payments', { signal: controller.signal, redirect: 'error',
       headers: { Authorization: 'Bearer ' + code } }).then(async (response) => {
-      if (!response.ok) throw new Error();
-      const body = await response.json() as { payments?: Payment[] };
-      if (!Array.isArray(body.payments)) throw new Error();
-      if (!controller.signal.aborted) { setPayments(body.payments); setState('ready'); }
-    }).catch(() => { if (!controller.signal.aborted) setState('error'); }).finally(() => clearTimeout(timeout));
+      if (controller.signal.aborted) return;
+      if (!response.ok) {
+        setState(response.status === 401 || response.status === 403 ? 'forbidden' : 'unavailable');
+        return;
+      }
+      const body = await response.json().catch(() => null) as { payments?: Payment[] } | null;
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(body?.payments)) {
+        setState('unavailable');
+        return;
+      }
+      setPayments(body.payments);
+      setState('ready');
+    }).catch(() => { if (!controller.signal.aborted) setState('network'); }).finally(() => clearTimeout(timeout));
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [code, attempt]);
   return <Page title="Платежи" badge="" onBack={onBack} bottomTabs>
     <Text style={ui.muted}>История платежей MyDoc. Оплата и скачивание чеков пока недоступны.</Text>
     {state === 'loading' && <Text style={ui.body}>Читаем платежи из MyDoc…</Text>}
-    {state === 'error' && <EmptyStateView compact alert icon="cloud-offline-outline" title="Не удалось прочитать платежи MyDoc."
-      actionLabel="Повторить" onAction={() => { setState('loading'); setAttempt((value) => value + 1); }} />}
+    {state === 'forbidden' && <EmptyStateView compact alert icon="lock-closed-outline" title="История платежей недоступна для этого кода." />}
+    {(state === 'network' || state === 'unavailable') && <EmptyStateView compact alert
+      icon={state === 'network' ? 'cloud-offline-outline' : 'alert-circle-outline'}
+      title={state === 'network' ? 'Нет связи с сервером платежей.' : 'Не удалось прочитать платежи MyDoc.'}
+      actionLabel="Повторить" onAction={() => setAttempt((value) => value + 1)} />}
     {state === 'ready' && (payments.length ? payments.map((item) => <View key={item.id} style={ui.card}>
       <Text style={ui.heading}>Визит №{item.appointmentId}</Text>
       <Text style={ui.body}>{item.operation === 'refund' ? 'Возврат' : item.operation === 'income' ? 'Платёж' : 'Операция'} · {formatMyDocMoney(item.amount) ?? 'сумма не указана'}</Text>

@@ -7,6 +7,7 @@ import { exportTestVisitProtocol } from './protocol-export';
 import { Action, Page, ui } from './ui';
 import { EmptyStateView } from './src/components/ui';
 import { formatMyDocMoney } from './mydoc-price';
+import { VisitQuestions } from './visit-questions';
 
 const server = process.env.EXPO_PUBLIC_CATALOG_URL?.replace(/\/+$/, '');
 const secureServer = server && (/^https:\/\//i.test(server) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(server));
@@ -195,6 +196,7 @@ export function TestVisitDetails({ session, appointmentId, names, onBack, onDraf
   const changed = draft && receipt && baseRevision !== receipt.protocol.revision;
   const service = names.services.find(({ id }) => id === receipt?.serviceId)?.name;
   const staff = names.doctors.find(({ id }) => id === receipt?.staffId)?.name;
+  const preparing = !doctor && !stale && receipt && visitStartsAt(receipt) > Date.now();
   return <Page title={service ?? 'Приём'} badge="" onBack={onBack} bottomTabs>
     {receipt && <>
       <View style={ui.card}>
@@ -205,13 +207,16 @@ export function TestVisitDetails({ session, appointmentId, names, onBack, onDraf
         {!!receipt.duration && <Text style={ui.muted}>Длительность: {Math.floor(receipt.duration / 60)} мин{receipt.duration % 60 ? ' ' + receipt.duration % 60 + ' сек' : ''}</Text>}
         <Text style={ui.muted}>Визит №{receipt.appointmentId}{stale ? ' · Последний ответ MyDoc' : ' · MyDoc'}</Text>
       </View>
-      {!doctor && !stale && receipt.duration && visitStartsAt(receipt) > Date.now() &&
+      {preparing && <Text style={ui.heading}>Подготовка к визиту</Text>}
+      {preparing && receipt.duration &&
         <Action label="Добавить в календарь" disabled={pending} onPress={() => {
           setCalendarError(false);
-          void openVisitCalendar(visitStartsAt(receipt), receipt.duration!, String(visitStartsAt(receipt)),
+          void openVisitCalendar(visitStartsAt(receipt), receipt.duration!, `${receipt.branchId}-${receipt.appointmentId}`,
             names.clinic ?? '').catch(() => setCalendarError(true));
         }} />}
       {calendarError && <Text accessibilityRole="alert" style={ui.body}>Не удалось открыть календарь.</Text>}
+      {preparing && server && <VisitQuestions key={JSON.stringify([session.code, branchId, appointmentId])}
+        code={session.code} server={server} branchId={branchId} appointmentId={appointmentId} />}
       <Text style={ui.heading}>Протокол</Text>
       <Text style={ui.muted}>Протокол хранится в приложении</Text>
       {fields ? demoProtocolFields.map(({ key, label }) => fields[key] ?

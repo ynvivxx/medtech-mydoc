@@ -66,7 +66,9 @@ export function createRoleReader(options) {
           });
           const rows = response?.Data;
           const pagination = response?.Pagination;
-          if (!Array.isArray(rows) || typeof pagination?.HasMore !== 'boolean') return { status: 'unavailable' };
+          if (response?.IsSuccess === false || !Array.isArray(rows) || typeof pagination?.HasMore !== 'boolean') {
+            return { status: 'unavailable' };
+          }
           const total = pagination.TotalCount;
           if (!Number.isSafeInteger(total) || total < 0 || (expectedCount !== undefined && total !== expectedCount)) {
             return { status: 'incomplete' };
@@ -74,14 +76,20 @@ export function createRoleReader(options) {
           expectedCount = total;
           if (appointments.length + rows.length > total) return { status: 'incomplete' };
           for (const row of rows) {
+            const rowDay = row?.day;
+            const reportedTime = row?.timefrom;
+            const sameDay = rowDay === day || rowDay === from;
+            const timeFrom = sameDay && Number.isSafeInteger(reportedTime) && reportedTime >= 0 && reportedTime < 86_400
+              ? from + reportedTime : reportedTime;
             if (!id(row?.id) || ids.has(row.id) || row.branch_id !== branchId || row.rec_status !== 1 ||
                 (scope.patient_id !== undefined && row.patient_id !== scope.patient_id) ||
                 (scope.master_id !== undefined && row.master_id !== scope.master_id) ||
-                !Number.isSafeInteger(row.timefrom) || row.timefrom < from || row.timefrom >= from + 86_400) {
+                (rowDay !== undefined && !sameDay) ||
+                !Number.isSafeInteger(timeFrom) || timeFrom < from || timeFrom >= from + 86_400) {
               return { status: 'unavailable' };
             }
             ids.add(row.id);
-            appointments.push({ id: row.id, branchId, timeFrom: row.timefrom,
+            appointments.push({ id: row.id, branchId, timeFrom,
               status: Number.isSafeInteger(row.status) ? row.status : null });
           }
           if (!pagination.HasMore) {
