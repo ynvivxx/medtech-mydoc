@@ -290,9 +290,12 @@ test('контрольная запись: каталог, один synthetic PO
   await click(guest, 'Проверить код записи');
   await show(guest, /Этот код не даёт доступа к отправке записи/);
   await guest.getByLabel('Код записи пациента').fill(dispatchCode);
+  const beforeBookingSchedule = guest.waitForResponse((response) => response.url().endsWith('/test-visit/schedule'));
   await click(guest, 'Проверить код записи');
   await show(guest, /13\.12\.2026, 09:00/);
   await button(guest, 'Подтвердить запись').waitFor();
+  const beforeBooking = await (await beforeBookingSchedule).json();
+  assert.ok(!beforeBooking.visits.some(({ appointmentId }) => appointmentId === 19));
   await screenshot(guest, '04-booking-review');
   assert.equal(calls.filter(({ method }) => method === 'POST').length, 0);
   await guest.route('**/api/booking/confirm', async (route) => {
@@ -304,7 +307,12 @@ test('контрольная запись: каталог, один synthetic PO
   await show(guest, /Результат пока неизвестен/);
   await click(guest, 'Проверить статус записи');
   await show(guest, 'Запись подтверждена в журнале MyDoc. Номер визита: 19');
-  await click(guest, 'Открыть мои визиты');
+  await back(guest);
+  await show(guest, 'Свободные окна');
+  await guest.evaluate(() => window.history.forward());
+  await show(guest, 'Запись подтверждена в журнале MyDoc. Номер визита: 19');
+  assert.equal(await button(guest, 'Подтвердить запись').count(), 0);
+  await click(guest, 'Визиты');
   await show(guest, 'Мои визиты');
   await show(guest, /13\.12\.2026, 09:00/);
   await screenshot(guest, '05-visits');

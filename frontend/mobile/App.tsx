@@ -561,6 +561,16 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
           testReceipt={testVisitSession?.receipt}
           testBooking={testVisitSession?.receipt.booking}
           testBookingCode={testVisitSession?.receipt.booking ? testVisitSession.code : undefined}
+          onBookingConfirmed={testVisitSession?.receipt.booking ? (appointmentId) => {
+            const code = testVisitSession.code;
+            setTestVisitSession((current) => {
+              const booking = current?.receipt.booking;
+              if (!current || current.code !== code || !booking || booking.appointmentId === appointmentId) return current;
+              return { ...current, receipt: { ...current.receipt,
+                booking: { ...booking, canSubmit: false, status: 'confirmed', appointmentId } } };
+            });
+            connected.refresh();
+          } : undefined}
           onBookingLogin={testVisitEnabled && route.screen === 'catalog-review' && role === 'patient' ? (session) => {
             setTestVisitSession(session);
             setBookingDraft({ selection, date: route.day, time: route.time });
