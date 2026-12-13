@@ -32,6 +32,12 @@ test('читает только метаданные готового осмот
     response.Data = [{ ...exam, ...mismatch }];
     assert.deepEqual(await reader.patientExam('patient', selection), { status: 'unavailable' });
   }
+  for (const createdAt of [0, -1, '1797015600', 8_640_000_000_001]) {
+    response.Data = [{ ...exam, create_date: createdAt }];
+    assert.deepEqual(await reader.patientExam('patient', selection), { status: 'unavailable' });
+  }
+  response.Data = [{ ...exam, create_date: 8_640_000_000_000 }];
+  assert.equal((await reader.patientExam('patient', selection)).status, 'ready');
   response = { IsSuccess: true, Data: [], Pagination: { TotalCount: 0, HasMore: false } };
   assert.deepEqual(await reader.patientExam('patient', selection), { status: 'not_found' });
   response.IsSuccess = false;
@@ -45,7 +51,7 @@ test('читает один день с серверной областью па
       session === 'doctor' ? { role: 'doctor', staffId: 22, branchIds: [4] } : null,
     request: async (path, query) => {
       calls.push([path, query]);
-      return { Data: [row], Pagination: { TotalCount: 1, HasMore: false } };
+      return { IsSuccess: true, Data: [row], Pagination: { TotalCount: 1, HasMore: false } };
     },
   });
   for (const session of ['patient', 'doctor']) {
@@ -67,8 +73,8 @@ test('не возвращает часть журнала, если следую
     request: async (path, query) => {
       calls.push([path, query]);
       return query.cursor
-        ? { Data: [{ ...row, id: 82, master_id: 23 }], Pagination: { TotalCount: 2, HasMore: false } }
-        : { Data: [row], Pagination: { TotalCount: 2, HasMore: true, NextCursor: 'page-2' } };
+        ? { IsSuccess: true, Data: [{ ...row, id: 82, master_id: 23 }], Pagination: { TotalCount: 2, HasMore: false } }
+        : { IsSuccess: true, Data: [row], Pagination: { TotalCount: 2, HasMore: true, NextCursor: 'page-2' } };
     },
   });
   assert.deepEqual(await reader.appointments('doctor', { day, branchId: 4 }), { status: 'unavailable' });
@@ -95,13 +101,13 @@ test('приводит секунды внутри дня к Unix-времени
 test('проверяет полноту журнала по общему числу записей на всех страницах', async () => {
   const authorize = async () => ({ role: 'doctor', staffId: 22, branchIds: [4] });
   const results = [
-    [[{ Data: [row], Pagination: { TotalCount: 2, HasMore: false } }], 'incomplete'],
-    [[{ Data: [], Pagination: { TotalCount: 0, HasMore: false } }], 'ready'],
-    [[{ Data: [row], Pagination: { HasMore: false } }], 'incomplete'],
-    [[{ Data: [row], Pagination: { TotalCount: 1, HasMore: true, NextCursor: '2' } }], 'incomplete'],
+    [[{ IsSuccess: true, Data: [row], Pagination: { TotalCount: 2, HasMore: false } }], 'incomplete'],
+    [[{ IsSuccess: true, Data: [], Pagination: { TotalCount: 0, HasMore: false } }], 'ready'],
+    [[{ IsSuccess: true, Data: [row], Pagination: { HasMore: false } }], 'incomplete'],
+    [[{ IsSuccess: true, Data: [row], Pagination: { TotalCount: 1, HasMore: true, NextCursor: '2' } }], 'incomplete'],
     [[
-      { Data: [row], Pagination: { TotalCount: 2, HasMore: true, NextCursor: '2' } },
-      { Data: [{ ...row, id: 82 }], Pagination: { TotalCount: 3, HasMore: false } },
+      { IsSuccess: true, Data: [row], Pagination: { TotalCount: 2, HasMore: true, NextCursor: '2' } },
+      { IsSuccess: true, Data: [{ ...row, id: 82 }], Pagination: { TotalCount: 3, HasMore: false } },
     ], 'incomplete'],
   ];
   for (const [pages, status] of results) {
@@ -119,6 +125,7 @@ test('читает и сортирует 21 страницу, а исчерпа�
     const page = ++count;
     assert.equal(cursor, page === 1 ? undefined : String(page));
     return {
+      IsSuccess: true,
       Data: Array.from({ length: 50 }, (_, index) => ({
         ...row,
         id: (page - 1) * 50 + index + 1,
@@ -146,4 +153,18 @@ test('при сбое проверки роли журнал не запраши
     request: async () => assert.fail('Запрос в МИС без проверенной сессии'),
   });
   assert.deepEqual(await reader.appointments('doctor', { day, branchId: 4 }), { status: 'unavailable' });
+});
+
+test('пустой журнал требует явного подтверждения MyDoc', async () => {
+  const empty = { Data: [], Pagination: { TotalCount: 0, HasMore: false } };
+  let reply = { ...empty, IsSuccess: true };
+  const reader = createRoleReader({ authorize: async () => ({ role: 'patient', patientId: 303, branchIds: [4] }),
+    request: async () => reply });
+  const read = () => reader.appointments('patient', { day, branchId: 4 });
+  assert.deepEqual(await read(), { status: 'ready', appointments: [] });
+  for (const malformed of [empty, { ...empty, IsSuccess: false }, { ...empty, IsSuccess: true, Data: {} },
+    { ...empty, IsSuccess: true, Pagination: null }]) {
+    reply = malformed;
+    assert.deepEqual(await read(), { status: 'unavailable' });
+  }
 });

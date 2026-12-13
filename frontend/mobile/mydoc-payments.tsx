@@ -12,9 +12,10 @@ export function MyDocPayments({ code, onBack }: { code: string; onBack: () => vo
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<'loading' | 'ready' | 'network' | 'unavailable' | 'forbidden'>('loading');
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [partial, setPartial] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    const timeout = setTimeout(() => { setState('network'); controller.abort(); }, 20_000);
+    const timeout = setTimeout(() => { setState('network'); controller.abort(); }, 40_000);
     setState('loading');
     fetch(server + '/api/booking/test-visit/payments', { signal: controller.signal, redirect: 'error',
       headers: { Authorization: 'Bearer ' + code } }).then(async (response) => {
@@ -23,13 +24,15 @@ export function MyDocPayments({ code, onBack }: { code: string; onBack: () => vo
         setState(response.status === 401 || response.status === 403 ? 'forbidden' : 'unavailable');
         return;
       }
-      const body = await response.json().catch(() => null) as { payments?: Payment[] } | null;
+      const body = await response.json().catch(() => null) as { payments?: Payment[]; unavailable?: number } | null;
       if (controller.signal.aborted) return;
-      if (!Array.isArray(body?.payments)) {
+      if (!Array.isArray(body?.payments) || typeof body.unavailable !== 'number' ||
+          !Number.isSafeInteger(body.unavailable) || body.unavailable < 0) {
         setState('unavailable');
         return;
       }
       setPayments(body.payments);
+      setPartial(body.unavailable > 0);
       setState('ready');
     }).catch(() => { if (!controller.signal.aborted) setState('network'); }).finally(() => clearTimeout(timeout));
     return () => { clearTimeout(timeout); controller.abort(); };
@@ -42,10 +45,13 @@ export function MyDocPayments({ code, onBack }: { code: string; onBack: () => vo
       icon={state === 'network' ? 'cloud-offline-outline' : 'alert-circle-outline'}
       title={state === 'network' ? 'Нет связи с сервером платежей.' : 'Не удалось прочитать платежи MyDoc.'}
       actionLabel="Повторить" onAction={() => setAttempt((value) => value + 1)} />}
+    {state === 'ready' && partial && <EmptyStateView compact alert icon="alert-circle-outline"
+      title="Часть истории платежей не удалось подтвердить."
+      actionLabel="Повторить" onAction={() => setAttempt((value) => value + 1)} />}
     {state === 'ready' && (payments.length ? payments.map((item) => <View key={item.id} style={ui.card}>
       <Text style={ui.heading}>Визит №{item.appointmentId}</Text>
       <Text style={ui.body}>{item.operation === 'refund' ? 'Возврат' : item.operation === 'income' ? 'Платёж' : 'Операция'} · {formatMyDocMoney(item.amount) ?? 'сумма не указана'}</Text>
       {item.hasCheck && <Text style={ui.muted}>В MyDoc есть чек по этой операции.</Text>}
-    </View>) : <EmptyStateView compact icon="receipt-outline" title="По этим визитам MyDoc не вернул платежей." />)}
+    </View>) : !partial && <EmptyStateView compact icon="receipt-outline" title="По этим визитам MyDoc не вернул платежей." />)}
   </Page>;
 }

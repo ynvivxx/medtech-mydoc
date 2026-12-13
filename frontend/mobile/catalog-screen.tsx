@@ -495,6 +495,9 @@ function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, on
   return (
     <Page title="Свободные окна" subtitle={branch.name + ' · ' + service.name} badge="Данные MyDoc" onBack={onBack} bottomTabs={bottomTabs}>
       <Text style={ui.heading}>{staff.name}</Text>
+      {testReceipt && !bookingSession && <Text style={ui.muted}>{relatedBooking?.canSubmit
+        ? 'Для этого кода подтверждение доступно только для указанного тестового времени.'
+        : 'В этом кабинете можно проверить свободное время. Новая запись для этого выбора недоступна.'}</Text>}
       {state.kind === 'ready' && <Text style={ui.body}>{doctorPriceLabel(availability?.cost)}</Text>}
       {relatedVisit && onOpenTestVisit && <Action label="Открыть подтверждённый визит MyDoc" onPress={onOpenTestVisit} />}
       {relatedBooking && <Action label={'Выбрать ' + relatedBooking.day.split('-').reverse().join('.') + ', ' + relatedBooking.time}

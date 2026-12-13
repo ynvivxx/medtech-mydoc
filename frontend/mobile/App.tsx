@@ -244,6 +244,13 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
     setBookingDraft((draft) => draft?.selection === prefix || draft?.selection.startsWith(prefix + '/') ? draft : undefined);
   }
 
+  if (testVisitSession && (connected.phase === 'expired' || connected.phase === 'forbidden')) {
+    return <Page title="Доступ к кабинету завершён">
+      <Text style={ui.body}>{connected.phase === 'expired' ? 'Код больше не действует.' : 'Этот кабинет недоступен для текущего кода.'}</Text>
+      <Action label="Войти повторно" onPress={handleLogout} />
+    </Page>;
+  }
+
   if ((sharedCode && !activeShared) || (myDocCabinet && !testVisitSession)) {
     return (
       <Page title="Сессия завершена" onBack={back}>

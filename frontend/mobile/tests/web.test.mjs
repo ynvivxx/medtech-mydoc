@@ -180,6 +180,11 @@ test('контрольная запись: каталог, один synthetic PO
       if (name === 'branches') return success([branch], { Page: 1, Limit: 100, TotalCount: 1, TotalPages: 1 });
       if (name === 'bookingstaff') return success([staff]);
       if (name === 'services') return success([{ id: 101, branch_id: branch.id, duration: 1800 }]);
+      if (name === 'journalpayments') {
+        const payments = query.record_id === '19' && created ?
+          [{ id: 210, branch_id: 7, client_id: 303, record_id: 19, status: 1, operation_type: 'income', money: 8000 }] : [];
+        return success(payments, { HasMore: false, TotalCount: payments.length });
+      }
       if (name === 'bookingavailability') return success({ date: day2, master_id: 333, service_ids: [101],
         min_duration: 1800, slots: [{ from: 32400, to: 36000, from_time: '09:00', to_time: '10:00' }] });
       if (name === 'appointments') {
@@ -353,6 +358,13 @@ test('контрольная запись: каталог, один synthetic PO
   });
   assert.deepEqual((await schedule.json()).visits.map(({ appointmentId }) => appointmentId), [18]);
   journalStaff = 333;
+  await back(independent);
+  await click(independent, 'Профиль');
+  await click(independent, 'Платежи');
+  await show(independent, 'Визит №19');
+  await show(independent, /Платёж · 8\s000 ₸/);
+  assert.ok(calls.some(({ name, query }) => name === 'journalpayments' && query.record_id === '19' &&
+    query.client_id === '303' && query.branch_id === '7'));
   await submit(dispatchCode, { ...selection, patientId: 777, sourceId: 777 });
   assert.equal(calls.filter(({ method }) => method === 'POST').length, 1);
 });
@@ -374,6 +386,106 @@ async function openShared(page, code) {
 }
 
 const liveTestVisit = process.env.MYDOC_TEST_VISIT && process.env.MYDOC_API_TOKEN;
+
+test('журнал кабинета читает две страницы, закрывает отозванный доступ и маркирует старые данные', async (t) => {
+  installFixture();
+  const code = randomBytes(32).toString('base64url');
+  const doctorCode = randomBytes(32).toString('base64url');
+  const store = openTestVisitProtocols(join(demoDir, 'scoped-journal.sqlite'));
+  const row = { id: 18, branch_id: 7, patient_id: 303, master_id: 333, rec_status: 1, status: 1,
+    day: day1, timefrom: 28800, timeto: 30600,
+    details: [{ service_id: 101, detail_status: 1, duration: 1800, cost: 12000 }] };
+  const second = { ...row, id: 19, timefrom: 32400, timeto: 34200 };
+  const reads = [];
+  let examState = 'ready';
+  const request = async (path, query) => {
+    if (path === 'patient-seeing') {
+      assert.deepEqual(query, { id: 51, patient_id: 303, branch_id: 7, status: 1 });
+      const exam = { id: 51, patient_id: 303, branch_id: 7, status: 1, user_id: 333, create_date: 1797015600 };
+      const rows = examState === 'empty' ? [] : [{ ...exam, status: examState === 'draft' ? 0 : 1 }];
+      return { IsSuccess: true, Data: rows, Pagination: { TotalCount: rows.length, HasMore: false } };
+    }
+    if (path !== 'journal') return { IsSuccess: false };
+    reads.push(query);
+    const rows = query.id ? [row, second].filter(({ id }) => id === query.id) : query.cursor ? [second] : [row];
+    return { IsSuccess: true, Data: rows, Pagination: query.id || query.cursor ?
+      { TotalCount: query.id ? rows.length : 2, HasMore: false } :
+      { TotalCount: 2, HasMore: true, NextCursor: 'page-2' } };
+  };
+  const testVisit = createTestVisit(request, { code, doctorCode, protocols: store, branchId: 7, staffId: 333,
+    patientId: 303, appointmentId: 18, serviceId: 101, day: day1, time: '08:00', duration: 1800,
+    journalDays: [day1], examIds: [51] });
+  [serveTestVisit] = createCatalogServer(null, { testVisit }).listeners('request');
+  t.after(() => { serveTestVisit = undefined; store.close(); });
+  const schedule = origin + '/api/booking/test-visit/schedule';
+  for (const accessCode of [code, doctorCode]) {
+    const headers = { Authorization: 'Bearer ' + accessCode };
+    const response = await fetch(schedule, { headers });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).visits.map(({ appointmentId }) => appointmentId), [18, 19]);
+    assert.equal((await fetch(schedule + '?patient_id=999', { headers })).status, 403);
+  }
+  assert.equal(reads.filter(({ cursor, patient_id, master_id, branch_id }) =>
+    cursor === 'page-2' && patient_id === 303 && master_id === 333 && branch_id === 7).length, 2);
+  const details = await fetch(origin + '/api/booking/test-visit?branchId=7&appointmentId=19', {
+    headers: { Authorization: 'Bearer ' + code },
+  });
+  assert.equal(details.status, 200);
+  const found = await details.json();
+  assert.equal(found.status, 'confirmed');
+  assert.equal(found.appointmentId, 19);
+  const examsUrl = origin + '/api/booking/test-visit/exams';
+  assert.equal((await fetch(examsUrl, { headers: { Authorization: 'Bearer ' + doctorCode } })).status, 403);
+  assert.equal((await fetch(examsUrl + '?id=52', { headers: { Authorization: 'Bearer ' + code } })).status, 403);
+  const page = await open(t);
+  async function signIn(accessCode) {
+    await page.getByLabel('Код доступа').fill(accessCode);
+    await click(page, 'Войти');
+  }
+  await signIn(code);
+  await click(page, 'Медкарта');
+  await click(page, 'Осмотры');
+  await show(page, 'Осмотр №51');
+  await page.route('**/api/booking/test-visit/exams', (route) => route.fulfill({ json: { exams: [
+    { id: 51, branchId: 7, createdAt: 1797015600 }, { id: 52, branchId: 7, createdAt: 8_640_000_000_001 },
+  ] } }), { times: 1 });
+  await click(page, 'Протоколы');
+  await click(page, 'Осмотры');
+  await show(page, 'Не удалось загрузить осмотры.');
+  assert.equal(await page.getByText('Осмотр №51', { exact: true }).count(), 0);
+  await click(page, 'Повторить');
+  await show(page, 'Осмотр №51');
+  examState = 'draft';
+  await click(page, 'Протоколы');
+  await click(page, 'Осмотры');
+  await show(page, 'Не удалось загрузить осмотры.');
+  examState = 'empty';
+  await click(page, 'Повторить');
+  await show(page, 'Готовых осмотров пока нет.');
+  await click(page, 'Визиты');
+  await click(page, /12\.12\.2026, 09:00/);
+  await show(page, 'Визит №19 · MyDoc');
+  await back(page);
+  await page.route('**/api/booking/test-visit/schedule', (route) => route.abort('connectionreset'), { times: 1 });
+  await click(page, 'Обновить');
+  await show(page, /Ранее загруженные данные.*UTC\+5/);
+  await show(page, /12\.12\.2026, 09:00/);
+  await click(page, 'Повторить');
+  await page.getByText(/Ранее загруженные данные/).waitFor({ state: 'detached' });
+  await button(page, 'Обновить').waitFor();
+  await page.route('**/api/booking/test-visit/schedule', (route) => route.fulfill({ status: 403 }), { times: 1 });
+  await click(page, 'Обновить');
+  await show(page, 'Доступ к кабинету завершён');
+  assert.equal(await page.getByText(/12\.12\.2026, 09:00/).count(), 0);
+  await click(page, 'Войти повторно');
+  await signIn(doctorCode);
+  await show(page, 'Расписание');
+  await click(page, '12.12.2026');
+  await page.route('**/api/booking/test-visit/schedule', (route) => route.fulfill({ status: 401 }), { times: 1 });
+  await click(page, 'Обновить');
+  await show(page, 'Код больше не действует.');
+  assert.equal(await page.getByText(/12\.12\.2026, 09:00/).count(), 0);
+});
 
 test('кабинет врача: расписание MyDoc и отдельный протокол нового визита', async (t) => {
   const live = liveTestVisit && process.env.MYDOC_TEST_VISIT_ADDITIONAL;
@@ -487,6 +599,12 @@ test('кабинет врача: расписание MyDoc и отдельны�
   await show(patient, 'Не удалось прочитать платежи MyDoc.');
   await click(patient, 'Повторить');
   await show(patient, 'По этим визитам MyDoc не вернул платежей.');
+  await back(patient);
+  await patient.route('**/api/booking/test-visit/payments', (route) => route.fulfill({ json: { payments: [], unavailable: 1 } }),
+    { times: 1 });
+  await click(patient, 'Платежи');
+  await show(patient, 'Часть истории платежей не удалось подтвердить.');
+  assert.equal(await patient.getByText('По этим визитам MyDoc не вернул платежей.', { exact: true }).count(), 0);
   await back(patient);
   await patient.route('**/api/booking/test-visit/payments', (route) => route.fulfill({ status: 403 }), { times: 1 });
   await click(patient, 'Платежи');

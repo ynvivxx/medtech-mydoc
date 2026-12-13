@@ -23,7 +23,11 @@ export function createMyDocRequest({ token, baseUrl, fetcher = fetch, pause = wa
   let lastRequest = -Infinity;
 
 
-  return function request(path, params, { body, acceptRejection = false } = {}) {
+  return function request(path, params, { body, acceptRejection = false, method = body === undefined ? 'GET' : 'POST' } = {}) {
+    if (!['GET', 'POST'].includes(method) &&
+        (!['PATCH', 'DELETE'].includes(method) || !/^appointments\/[1-9]\d*$/.test(path))) {
+      throw new Error('Unsupported MyDoc request method');
+    }
     const task = queue.then(async () => {
       const delay = 2_000 - (now() - lastRequest);
       if (delay > 0) await pause(Math.ceil(delay));
@@ -31,7 +35,7 @@ export function createMyDocRequest({ token, baseUrl, fetcher = fetch, pause = wa
       const url = new URL(path, base);
       url.search = new URLSearchParams(params).toString();
       const response = await fetcher(url, {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: {
           Authorization: token.trim(), Accept: 'application/json',
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),

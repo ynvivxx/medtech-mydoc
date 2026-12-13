@@ -4,6 +4,7 @@ import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AnimatedSegment, EmptyStateView, LiquidGlassSurface, StatusBadge } from './src/components/ui';
 import { CARBON_THEME, SPACING, TYPOGRAPHY } from './src/theme/tokens';
 import { formatMyDocMoney } from './mydoc-price';
+import { MyDocExams } from './mydoc-exams';
 import {
   clock, journalStatuses, readMyDocContext, readMyDocSchedule, TestVisitError, timeLabel, visitStartsAt,
   type ScheduledVisit, type Schedule, type TestVisitSession, type VisitContext,
@@ -29,9 +30,9 @@ export function useMyDocCabinet(session?: TestVisitSession) {
   const staffId = session?.receipt.staffId;
   const [cycle, refresh] = useState(0);
   const reload = useCallback(() => refresh((value) => value + 1), []);
-  const [cached, setCached] = useState<{ code: string; result: Schedule }>();
+  const [cached, setCached] = useState<{ code: string; result: Schedule; readAt: number }>();
   const [names, setNames] = useState<{ code: string; value: Names }>();
-  const [status, setStatus] = useState<{ code: string; phase: 'loading' | 'ready' | 'error' | 'expired' }>();
+  const [status, setStatus] = useState<{ code: string; phase: 'loading' | 'ready' | 'network' | 'error' | 'expired' | 'forbidden' }>();
   const [catalogCycle, reloadCatalog] = useState(0);
 
   useEffect(() => {
@@ -51,19 +52,23 @@ export function useMyDocCabinet(session?: TestVisitSession) {
     if (!code || !session) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => {
-      setStatus({ code, phase: 'error' });
+      setStatus({ code, phase: 'network' });
       controller.abort();
     }, 25_000);
     setStatus({ code, phase: 'loading' });
     void readMyDocSchedule(session, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
-      setCached({ code, result });
+      setCached({ code, result, readAt: Date.now() });
       setStatus({ code, phase: 'ready' });
     }).catch((failure) => {
       if (controller.signal.aborted) return;
-      const expired = failure instanceof TestVisitError && failure.reason === 'code';
-      if (expired) setCached(undefined);
-      setStatus({ code, phase: expired ? 'expired' : 'error' });
+      const reason = failure instanceof TestVisitError ? failure.reason : undefined;
+      if (reason === 'code' || reason === 'forbidden') {
+        setCached(undefined);
+        setNames(undefined);
+      }
+      setStatus({ code, phase: reason === 'code' ? 'expired' : reason === 'forbidden' ? 'forbidden' :
+        failure instanceof TypeError ? 'network' : 'error' });
     }).finally(() => clearTimeout(timeout));
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [code, cycle]);
@@ -92,6 +97,7 @@ export function useMyDocCabinet(session?: TestVisitSession) {
 
   return {
     schedule: scopedSchedule,
+    readAt: cached?.code === code ? cached?.readAt : undefined,
     names: names?.code === code ? names?.value ?? noNames : noNames,
     phase: status?.code === code ? status?.phase ?? 'loading' : 'loading',
     refreshRevision: cycle,
@@ -101,7 +107,7 @@ export function useMyDocCabinet(session?: TestVisitSession) {
 
 type CabinetData = ReturnType<typeof useMyDocCabinet>;
 type Section = 'home' | 'visits' | 'documents' | 'schedule' | 'patients' | 'card' | 'profile' | 'limits';
-export type CabinetRecordTab = 'protocols' | 'labs' | 'files';
+export type CabinetRecordTab = 'protocols' | 'exams' | 'labs' | 'files';
 
 export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, onVisits, onRecords, onPayments,
   onCard, onLogout, onLimits, onBack, scheduleDay, onScheduleDay, recordTab, onRecordTab }: {
@@ -125,13 +131,17 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
   const protocols = [...visits].reverse().filter(({ hasLocalProtocol }) => hasLocalProtocol);
   const ready = data.phase === 'ready';
   const partial = !!data.schedule?.unavailable;
-  const unavailable = data.phase === 'error' || data.phase === 'expired';
-  const problem = data.phase === 'expired' ? 'Доступ завершён. Войдите повторно.' : visits.length && !unavailable
-    ? 'Часть визитов не удалось подтвердить.' : doctor ? 'Не удалось загрузить расписание' : 'Не удалось загрузить визиты';
+  const accessLost = data.phase === 'expired' || data.phase === 'forbidden';
+  const unavailable = data.phase === 'error' || data.phase === 'network' || accessLost;
+  const problem = data.phase === 'expired' ? 'Доступ завершён. Войдите повторно.' :
+    data.phase === 'forbidden' ? 'Визиты недоступны для текущего кода.' :
+    data.phase === 'network' ? 'Нет связи с сервером визитов.' :
+    partial && !unavailable ? 'Часть визитов не удалось подтвердить.' :
+    doctor ? 'Не удалось загрузить расписание' : 'Не удалось загрузить визиты';
   const { receipt, code } = session;
   const [context, setContext] = useState<{ key: string; result?: VisitContext }>();
   const contextVisit = section === 'schedule' ? dayVisit : section === 'card' ? visits[0] : undefined;
-  const contextKey = contextVisit && receipt.scheduleEnabled ? [code, contextVisit.branchId, contextVisit.appointmentId].join('/') : undefined;
+  const contextKey = ready && contextVisit && receipt.scheduleEnabled ? [code, contextVisit.branchId, contextVisit.appointmentId].join('/') : undefined;
   useEffect(() => {
     if (!contextKey || !contextVisit || !doctor) return;
     const controller = new AbortController();
@@ -165,6 +175,11 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
     patients: 'Пациенты', card: 'Карточка пациента', profile: 'Профиль', limits: 'О тестовом доступе' }[section];
 
   return <Page title={title} badge="" bottomTabs onBack={section === 'card' || section === 'limits' ? onBack : undefined}>
+    {!ready && visits.length > 0 && data.readAt !== undefined && <Text accessibilityLiveRegion="polite" style={ui.muted}>
+      { 'Ранее загруженные данные · ' + new Intl.DateTimeFormat('ru-KZ', {
+        timeZone: 'Asia/Almaty', dateStyle: 'short', timeStyle: 'short',
+      }).format(data.readAt) + ' (UTC+5). Визиты могли измениться.' }
+    </Text>}
     {section === 'home' && <>
       <View style={ui.inline}><Icon name="business-outline" size={16} /><Text style={ui.muted}>Клиника визитов · {clinic}</Text></View>
       {upcoming[0] ? <LiquidGlassSurface variant="glass" radius={20}>
@@ -183,6 +198,7 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
       </View>
     </>}
     {section === 'visits' && <>
+      <Text style={ui.muted}>Показаны визиты, разрешённые для этого кода.</Text>
       <Text style={ui.heading}>Предстоящие</Text>
       {upcoming.map((visit) => row(visit))}
       {ready && !partial && !upcoming.length && <EmptyStateView compact icon="calendar-outline" title="Предстоящих визитов нет." />}
@@ -191,18 +207,19 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
       {ready && !partial && !past.length && <EmptyStateView compact icon="time-outline" title="Прошедших визитов нет." />}
     </>}
     {section === 'documents' && <>
-      <AnimatedSegment options={[{ key: 'protocols', label: 'Протоколы' }, { key: 'labs', label: 'Анализы' },
+      <AnimatedSegment options={[{ key: 'protocols', label: 'Протоколы' }, { key: 'exams', label: 'Осмотры' }, { key: 'labs', label: 'Анализы' },
         { key: 'files', label: 'Документы' }]} value={recordTab} onChange={onRecordTab} />
       {recordTab === 'protocols' ? <>
         {protocols.map((visit) => row(visit, true))}
         {ready && !partial && !protocols.length && <EmptyStateView compact icon="document-text-outline" title="Заключения пока не добавлены." />}
         {!!protocols.length && <Text style={ui.muted}>Протоколы хранятся в приложении.</Text>}
-      </> : recordTab === 'labs' ?
+      </> : recordTab === 'exams' && !doctor ? <MyDocExams key={code} code={code} branchId={receipt.branchId} /> : recordTab === 'labs' ?
         <EmptyStateView compact icon="flask-outline" title="Результаты пока недоступны." /> :
         <EmptyStateView compact icon="document-text-outline" title="Документы, фото и видео пока недоступны." />}
     </>}
     {section === 'schedule' && <>
       <View style={ui.inline}><Icon name="business-outline" size={16} /><Text style={ui.body}>{clinic}</Text></View>
+      <Text style={ui.muted}>Показаны визиты, разрешённые для этого кода.</Text>
       <View style={ui.row}>
         {[...new Set([clinicDay, day, ...days])].sort().map((date) => <Action key={date}
           label={date.split('-').reverse().join('.')} selected={day === date} onPress={() => onScheduleDay(date)} />)}
@@ -223,7 +240,8 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
     {section === 'card' && <>
       <Text style={ui.body}>Тестовая карта пациента · {clinic}</Text>
       {currentContext?.cardConfirmed && <StatusBadge label="Карта подтверждена" variant="success" />}
-      <Text style={ui.heading}>История визитов</Text>
+      <Text style={ui.heading}>Доступные тестовые визиты</Text>
+      <Text style={ui.muted}>Показаны визиты, разрешённые для этого кода.</Text>
       {visits.map((visit) => row(visit))}
       <Text style={ui.muted}>Анализы, документы и материалы пока недоступны. Локальный протокол открывается в визите.</Text>
     </>}
@@ -241,9 +259,9 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
     {section !== 'profile' && section !== 'limits' && <>
       {data.phase === 'loading' && <Text accessibilityLiveRegion="polite" style={ui.muted}>Загружаем данные MyDoc…</Text>}
       {unavailable || partial ? <EmptyStateView compact alert
-        icon={data.phase === 'expired' ? 'lock-closed-outline' : unavailable ? 'cloud-offline-outline' : 'alert-circle-outline'}
-        title={problem} actionLabel={data.phase === 'expired' ? 'Войти повторно' : 'Повторить'}
-        onAction={data.phase === 'expired' ? onLogout : data.refresh} /> :
+        icon={accessLost ? 'lock-closed-outline' : data.phase === 'network' ? 'cloud-offline-outline' : 'alert-circle-outline'}
+        title={problem} actionLabel={accessLost ? 'Войти повторно' : 'Повторить'}
+        onAction={accessLost ? onLogout : data.refresh} /> :
         <Action label="Обновить" variant="subtle" disabled={data.phase === 'loading'} onPress={data.refresh} />}
     </>}
   </Page>;

@@ -41,7 +41,7 @@ function validSelection(value: VisitSelection) {
 }
 
 export class TestVisitError extends Error {
-  constructor(message: string, readonly reason: 'code' | 'server' | 'conflict') { super(message); }
+  constructor(message: string, readonly reason: 'code' | 'forbidden' | 'server' | 'conflict') { super(message); }
 }
 
 export async function readVisit(code: string, scope?: VisitScope, draft?: { fields: DemoProtocol; revision: number }, signal?: AbortSignal) {
@@ -58,9 +58,10 @@ export async function readVisit(code: string, scope?: VisitScope, draft?: { fiel
       body: draft ? JSON.stringify(draft) : undefined,
       signal: controller.signal, redirect: 'error',
     });
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 401) {
       throw new TestVisitError('Код не подходит. Проверьте его и попробуйте ещё раз.', 'code');
     }
+    if (response.status === 403) throw new TestVisitError('Этот визит недоступен для текущего кода.', 'forbidden');
     if (response.status === 409) {
       const failure = await response.json();
       if (failure.status === 'protocol_conflict') throw new TestVisitError('Протокол изменился. Обновите визит и сравните сохранённый текст с черновиком.', 'conflict');
@@ -95,6 +96,7 @@ async function readExtra<T>(code: string, path: string, signal: AbortSignal): Pr
     headers: { Authorization: 'Bearer ' + code }, redirect: 'error', signal,
   });
   if (response.status === 401) throw new TestVisitError('Доступ завершён. Войдите повторно.', 'code');
+  if (response.status === 403) throw new TestVisitError('Доступ к разделу отозван.', 'forbidden');
   if (!response.ok) throw new TestVisitError('Не удалось загрузить данные MyDoc.', 'server');
   return await response.json() as T;
 }
@@ -178,7 +180,12 @@ export function TestVisitDetails({ session, appointmentId, names, onBack, onDraf
     } catch (failure) {
       if (controller.signal.aborted) return;
       setStale(true);
-      if (failure instanceof TestVisitError && failure.reason === 'code') setReceipt(undefined);
+      if (failure instanceof TestVisitError && (failure.reason === 'code' || failure.reason === 'forbidden')) {
+        setReceipt(undefined);
+        setDraft(undefined);
+        setBaseRevision(undefined);
+        onDraftDirty(false);
+      }
       setError(failure instanceof TestVisitError ? failure.message : 'Не удалось подключиться. Проверьте интернет и повторите.');
     } finally {
       if (active.current === controller) active.current = undefined;
