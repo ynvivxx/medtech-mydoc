@@ -40,6 +40,28 @@ test('справочники перечитываются на границе TT
   assert.deepEqual(calls, ['branches', 'services', 'branches', 'services']);
 });
 
+test('параллельные чтения одной области журнала используют очередь без старого ответа после записи', async () => {
+  let time = 0;
+  let revision = 0;
+  const calls = [];
+  const request = createMyDocRequest({ token, baseUrl, now: () => time, pause: async (delay) => { time += delay; },
+    fetcher: async (url, { method }) => {
+      calls.push([method, url.searchParams.get('branch_id'), time]);
+      if (method === 'POST') revision++;
+      return success([revision]);
+    } });
+  const first = request('journal', { branch_id: 2, patient_id: 7 });
+  const sameScope = request('journal', { patient_id: 7, branch_id: 2 });
+  const otherBranch = request('journal', { patient_id: 7, branch_id: 19 });
+  const write = request('appointments', {}, { body: {} });
+  const after = request('journal', { branch_id: 2, patient_id: 7 });
+  const responses = await Promise.all([first, sameScope, otherBranch, write, after]);
+  assert.deepEqual(responses.map(({ Data }) => Data[0]), [0, 0, 0, 1, 1]);
+  assert.deepEqual((await request('journal', { branch_id: 2, patient_id: 7 })).Data, [1]);
+  assert.deepEqual(calls, [['GET', '2', 0], ['GET', '19', 2000], ['POST', null, 4000],
+    ['GET', '2', 6000], ['GET', '2', 8000]]);
+});
+
 function success(Data, TotalPages = 1, TotalCount = Data.length, Page = 1, Limit = 100) {
   return Response.json({ IsSuccess: true, Data, Pagination: { TotalPages, TotalCount, Page, Limit } });
 }

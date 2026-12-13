@@ -21,7 +21,7 @@ export function openTestBooking(request, visit, config, { now = Date.now } = {})
   const selection = { branchId, serviceId, staffId, day, time };
   const attempts = createSqliteBookingAttempts(file);
   const startsAt = Date.parse(day + 'T' + time + ':00+05:00');
-  const booking = createBooking({ request, attempts,
+  const booking = createBooking({ request, attempts, requireQuote: true,
     authorize: (session, _branch, input) => matchesCode(session) &&
       Object.entries(selection).every(([key, value]) => input[key] === value)
       ? { role: 'patient', patientId, countryId, sourceId, branchIds: [branchId] } : null,
@@ -38,21 +38,19 @@ export function openTestBooking(request, visit, config, { now = Date.now } = {})
   return {
     http: createBookingHttp(booking),
     matchesCode,
+    staffId,
     async state(session) {
       const result = await booking.reconcile(session, { ...selection, attemptId: randomUUID() });
       return { ...selection, canSubmit: !attempts.hasDispatched() && startsAt > now() && result.status === 'no_attempt',
         status: result.status, ...(result.status === 'confirmed' ? { appointmentId: result.appointmentId } : {}) };
     },
-    async details(session, appointmentId) {
-      const result = await booking.reconcile(session, { ...selection, attemptId: randomUUID() });
-      if (result.status !== 'confirmed' || result.appointmentId !== appointmentId) return null;
-      const journal = await request('journal', { id: appointmentId, branch_id: branchId, patient_id: patientId });
-      const row = journal?.Data?.[0];
-      const detail = row?.details?.find(({ detail_status }) => detail_status === 1);
-      if (!completeJournal(journal) || journal.Data.length !== 1 || row?.id !== appointmentId ||
-          !journalMatches(row, { branch_id: branchId, cl_id: patientId, master_id: staffId,
-            service_ids: String(serviceId), day, time_from: time }, detail?.duration)) return null;
-      return { ...selection, appointmentId, duration: detail.duration, journalStatus: row.status, journalCost: detail.cost };
+    async confirmedVisit() {
+      const result = await booking.reconcile(code, { ...selection, attemptId: randomUUID() }, { includeVisit: true });
+      if (result.status !== 'confirmed') {
+        return { unavailable: !['no_attempt', 'cancelled'].includes(result.status) };
+      }
+      const { status, ...visit } = result;
+      return { visit: { ...selection, ...visit }, unavailable: false };
     },
     close: () => attempts.close(),
   };

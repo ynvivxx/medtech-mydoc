@@ -26,7 +26,6 @@ async function readNames(path: string, field: string, signal: AbortSignal): Prom
 export function useMyDocCabinet(session?: TestVisitSession) {
   const code = session?.code;
   const branchId = session?.receipt.branchId;
-  const staffId = session?.receipt.staffId;
   const [cycle, refresh] = useState(0);
   const reload = useCallback(() => refresh((value) => value + 1), []);
   const [cached, setCached] = useState<{ code: string; result: Schedule }>();
@@ -70,6 +69,7 @@ export function useMyDocCabinet(session?: TestVisitSession) {
 
   const scopedSchedule = cached?.code === code ? cached?.result : undefined;
   const serviceIds = [...new Set(scopedSchedule?.visits.map(({ serviceId }) => serviceId) ?? [])].sort().join(',');
+  const scheduledStaffIds = [...new Set(scopedSchedule?.visits.map(({ staffId }) => staffId) ?? [])].sort().join(',');
   useEffect(() => {
     if (!code || !branchId || !base) return;
     const controller = new AbortController();
@@ -84,11 +84,13 @@ export function useMyDocCabinet(session?: TestVisitSession) {
       doctors,
     ]).then(([branches, confirmedServices, scopedDoctors]) => {
       if (controller.signal.aborted) return;
+      const allowedStaff = new Set(scheduledStaffIds.split(',').map(Number));
+      const doctorsById = new Map(scopedDoctors.flat().filter(({ id }) => allowedStaff.has(id)).map((item) => [item.id, item]));
       setNames({ code, value: { clinic: branches.find(({ id }) => id === branchId)?.name,
-        services: confirmedServices, doctors: scopedDoctors.flat().filter(({ id }) => id === staffId) } });
+        services: confirmedServices, doctors: [...doctorsById.values()] } });
     }).finally(() => clearTimeout(timeout));
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [code, branchId, staffId, serviceIds, catalogCycle]);
+  }, [code, branchId, serviceIds, scheduledStaffIds, catalogCycle]);
 
   return {
     schedule: scopedSchedule,
@@ -175,7 +177,8 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
         </View>
       </LiquidGlassSurface> : ready && !partial && <EmptyStateView compact icon="calendar-outline"
         title="У вас пока нет предстоящих визитов" />}
-      <Action label="Записаться на приём" variant="primary" onPress={onBooking} />
+      <Action label={session.receipt.booking?.canSubmit ? 'Записаться на приём' : 'Посмотреть свободные окна'}
+        variant="primary" onPress={onBooking} />
       <View style={ui.row}>
         <Action label="Мои визиты" onPress={onVisits} />
         <Action label="Открыть медкарту" onPress={onRecords} />
@@ -223,8 +226,15 @@ export function MyDocCabinet({ data, session, section, onOpenVisit, onBooking, o
     {section === 'card' && <>
       <Text style={ui.body}>Тестовая карта пациента · {clinic}</Text>
       {currentContext?.cardConfirmed && <StatusBadge label="Карта подтверждена" variant="success" />}
+      {!currentContext?.cardConfirmed && <Text style={ui.muted}>{contextKey && context?.key !== contextKey
+        ? 'Проверяем тестовую карту…' : 'MyDoc пока не подтвердил карточку в этой области.'}</Text>}
       <Text style={ui.heading}>История визитов</Text>
-      {visits.map((visit) => row(visit))}
+      {past.map((visit) => row(visit))}
+      {ready && !partial && !past.length && <EmptyStateView compact icon="calendar-outline" title="Прошедших визитов нет." />}
+      {!!upcoming.length && <>
+        <Text style={ui.heading}>Предстоящие визиты</Text>
+        {upcoming.map((visit) => row(visit))}
+      </>}
       <Text style={ui.muted}>Анализы, документы и материалы пока недоступны. Локальный протокол открывается в визите.</Text>
     </>}
     {section === 'profile' && <>

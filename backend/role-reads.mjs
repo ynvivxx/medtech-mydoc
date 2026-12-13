@@ -74,14 +74,18 @@ export function createRoleReader(options) {
           expectedCount = total;
           if (appointments.length + rows.length > total) return { status: 'incomplete' };
           for (const row of rows) {
+            const localDay = row?.day === from || row?.day === day;
+            const start = localDay && Number.isSafeInteger(row.timefrom) && row.timefrom >= 0 && row.timefrom < 86_400
+              ? from + row.timefrom : row?.timefrom;
             if (!id(row?.id) || ids.has(row.id) || row.branch_id !== branchId || row.rec_status !== 1 ||
                 (scope.patient_id !== undefined && row.patient_id !== scope.patient_id) ||
                 (scope.master_id !== undefined && row.master_id !== scope.master_id) ||
-                !Number.isSafeInteger(row.timefrom) || row.timefrom < from || row.timefrom >= from + 86_400) {
+                (row.day !== undefined && !localDay) ||
+                !Number.isSafeInteger(start) || start < from || start >= from + 86_400) {
               return { status: 'unavailable' };
             }
             ids.add(row.id);
-            appointments.push({ id: row.id, branchId, timeFrom: row.timefrom,
+            appointments.push({ id: row.id, branchId, timeFrom: start,
               status: Number.isSafeInteger(row.status) ? row.status : null });
           }
           if (!pagination.HasMore) {

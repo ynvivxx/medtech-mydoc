@@ -102,24 +102,26 @@ export async function readMyDocSchedule(session: TestVisitSession, signal: Abort
   const { receipt, code } = session;
   let result: Schedule;
   let booking: TestBooking | undefined;
-  if (!receipt.scheduleEnabled || receipt.booking) {
+  if (receipt.scheduleEnabled) {
+    result = await readExtra<Schedule>(code, 'schedule', signal);
+  } else {
     const next = await readVisit(code, receipt, undefined, signal);
     if (next.role !== receipt.role || next.staffId !== receipt.staffId) throw new Error();
     booking = next.booking;
     const { protocol, role, ...visit } = next;
     result = { visits: [{ ...visit, hasLocalProtocol: !!protocol.fields }], unavailable: 0 };
-  } else {
-    result = { visits: [], unavailable: 0 };
   }
-  if (receipt.scheduleEnabled) result = await readExtra<Schedule>(code, 'schedule', signal);
   if (!Array.isArray(result.visits) || !Number.isSafeInteger(result.unavailable) || result.unavailable < 0 ||
       result.visits.some((visit) => !validSelection(visit) || !Number.isSafeInteger(visit.appointmentId) ||
-        visit.appointmentId <= 0 || visit.branchId !== receipt.branchId || visit.staffId !== receipt.staffId)) throw new Error();
+        visit.appointmentId <= 0 || visit.branchId !== receipt.branchId ||
+        (receipt.role === 'doctor' && visit.staffId !== receipt.staffId)) ||
+      new Set(result.visits.map(({ appointmentId }) => appointmentId)).size !== result.visits.length) throw new Error();
   if (booking?.status === 'confirmed' && booking.appointmentId &&
       !result.visits.some(({ appointmentId }) => appointmentId === booking.appointmentId)) {
     const { appointmentId, branchId } = booking;
     const confirmed = await readVisit(code, { appointmentId, branchId }, undefined, signal);
-    if (confirmed.role !== receipt.role) throw new Error();
+    if (confirmed.role !== receipt.role || confirmed.staffId !== booking.staffId ||
+        confirmed.serviceId !== booking.serviceId || confirmed.day !== booking.day || confirmed.time !== booking.time) throw new Error();
     result = { ...result, visits: [...result.visits, confirmed] };
   }
   return result;
@@ -160,7 +162,7 @@ export function TestVisitDetails({ session, appointmentId, names, onBack, onDraf
       const next = await readVisit(session.code, { branchId, appointmentId },
         fields && baseRevision !== undefined ? { fields, revision: baseRevision } : undefined, controller.signal);
       if (controller.signal.aborted) return;
-      if (next.role !== session.receipt.role || (next.staffId !== session.receipt.staffId && !session.receipt.booking)) {
+      if (next.role !== session.receipt.role || (doctor && next.staffId !== session.receipt.staffId)) {
         throw new TestVisitError('Не удалось подтвердить доступ к этому визиту.', 'code');
       }
       setReceipt(next);

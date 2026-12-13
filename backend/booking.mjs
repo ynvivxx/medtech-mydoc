@@ -98,7 +98,7 @@ export function createBooking(options) {
     };
   }
 
-  async function checkJournal({ body, selectionKey }, entry) {
+  async function checkJournal({ body, selectionKey }, entry, includeVisit = false) {
     if (entry.selectionKey !== selectionKey) return { status: 'invalid' };
     const appointmentId = entry.receiptId;
     if (entry.cancelled) return { status: 'cancelled', appointmentId };
@@ -127,7 +127,10 @@ export function createBooking(options) {
       }
       if (entry.receiptMatches && journalMatches(row, body, entry.duration) &&
           attempts.markConfirmed(entry.attemptKey)) {
-        return { status: 'confirmed', appointmentId };
+        if (!includeVisit) return { status: 'confirmed', appointmentId };
+        return { status: 'confirmed', appointmentId, duration: entry.duration,
+          journalStatus: [1, 2, 3, 4, 5].includes(row.status) ? row.status : undefined,
+          journalCost: myDocPrice(row.details.find(({ detail_status }) => detail_status === 1)?.cost) };
       }
     } catch {
       // A failed read does not say whether a prior write was received.
@@ -207,20 +210,21 @@ export function createBooking(options) {
       const selectionContext = await context(session, input);
       const { outcome, attemptKey, selectionKey } = selectionContext;
       if (outcome) return outcome;
+      if (options.requireQuote && selectionContext.selection.quotedCost === undefined) return { status: 'invalid' };
       const existing = inFlight.get(attemptKey);
       if (existing) return existing.selectionKey === selectionKey ? existing.result : { status: 'invalid' };
       const result = submit(selectionContext).finally(() => inFlight.delete(attemptKey));
       inFlight.set(attemptKey, { selectionKey, result });
       return result;
     },
-    async reconcile(session, input) {
+    async reconcile(session, input, { includeVisit = false } = {}) {
       const selectionContext = await context(session, input);
       const { outcome, attemptKey } = selectionContext;
       if (outcome) return outcome;
       try {
         await inFlight.get(attemptKey)?.result;
         const entry = attempts.find(selectionContext);
-        if (entry) return checkJournal(selectionContext, entry);
+        if (entry) return checkJournal(selectionContext, entry, includeVisit);
         // Without a receipt, a different selection in this clinic/day cannot safely
         // be attributed to this request or treated as proof that no prior write exists.
         return attempts.hasPendingInDay(selectionContext.scopeKey)

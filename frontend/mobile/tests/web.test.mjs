@@ -159,6 +159,7 @@ test('контрольная запись: каталог, один synthetic PO
   installFixture();
   const patientCode = randomBytes(32).toString('base64url');
   const dispatchCode = randomBytes(32).toString('base64url');
+  const doctorCode = randomBytes(32).toString('base64url');
   const visit = { code: patientCode, appointmentId: 18, patientId: 303, branchId: 7, staffId: 333,
     serviceId: 101, day: day1, time: '08:00', duration: 1800 };
   const config = { code: dispatchCode, file: join(demoDir, 'booking-attempts-test.sqlite'), sourceId: 57, countryId: 1,
@@ -180,6 +181,8 @@ test('контрольная запись: каталог, один synthetic PO
       if (name === 'services') return success([{ id: 101, branch_id: branch.id, duration: 1800 }]);
       if (name === 'bookingavailability') return success({ date: day2, master_id: 333, service_ids: [101],
         min_duration: 1800, slots: [{ from: 32400, to: 36000, from_time: '09:00', to_time: '10:00' }] });
+      if (name === 'patients') return success([{ id: 303, branch_id: 7 }], { HasMore: false, TotalCount: 1 });
+      if (name === 'worktime') return success([], { Page: 1, TotalCount: 0, TotalPages: 0 });
       if (name === 'appointments') {
         assert.equal(created, false);
         created = true;
@@ -195,6 +198,7 @@ test('контрольная запись: каталог, один synthetic PO
     const { code: _patientCode, ...receipt } = visit;
     const { code: _bookingCode, file, ...selection } = config;
     routes = configureTestVisit(request, { MYDOC_TEST_VISIT: JSON.stringify(receipt), MYDOC_TEST_VISIT_CODE: patientCode,
+      MYDOC_TEST_VISIT_DOCTOR_CODE: doctorCode, MYDOC_TEST_VISIT_PROTOCOL_DB: join(demoDir, 'linked-booking-protocol.sqlite'),
       MYDOC_TEST_BOOKING: JSON.stringify(selection), MYDOC_TEST_BOOKING_CODE: dispatchCode, MYDOC_TEST_BOOKING_DB: file },
     { now: () => Date.parse('2026-12-12T00:00:00Z') });
     [serveBooking] = createCatalogServer(null, routes).listeners('request');
@@ -202,7 +206,7 @@ test('контрольная запись: каталог, один synthetic PO
   }
   start();
   t.after(() => { routes.close(); serveBooking = undefined; serveTestVisit = undefined; });
-  const selection = { branchId: 7, serviceId: 101, staffId: 333, day: day2, time: '09:00',
+  const selection = { branchId: 7, serviceId: 101, staffId: 333, day: day2, time: '09:00', quotedCost: null,
     attemptId: 'b1da8aa7-e5a6-4bed-a755-3aa8b47bb912' };
   async function submit(code, fields = selection) {
     return fetch(origin + '/api/booking/confirm', { method: 'POST',
@@ -215,10 +219,10 @@ test('контрольная запись: каталог, один synthetic PO
   assert.equal(calls.length, 0);
   const page = await open(t);
   await screenshot(page, '01-login');
-  async function enter(target) {
-    await target.getByLabel('Код доступа').fill(dispatchCode);
+  async function enter(target, code = dispatchCode, title = 'Главная') {
+    await target.getByLabel('Код доступа').fill(code);
     await click(target, 'Войти');
-    await show(target, 'Главная');
+    await show(target, title);
   }
   await enter(page);
   await show(page, 'У вас пока нет предстоящих визитов');
@@ -231,8 +235,11 @@ test('контрольная запись: каталог, один synthetic PO
   await show(page, 'Документы, фото и видео пока недоступны.');
   await screenshot(page, '12-empty-documents');
   await click(page, 'Запись');
+  await show(page, 'Филиал согласованной записи');
   await click(page, branch.name);
+  await show(page, 'Услуга согласованной записи');
   await click(page, service.name);
+  await show(page, 'Врач согласованной записи');
   await click(page, staff.fullname);
   await show(page, 'Свободные окна');
   await click(page, '13.12.2026');
@@ -240,6 +247,11 @@ test('контрольная запись: каталог, один synthetic PO
   await back(page);
   await click(page, staff.fullname);
   assert.equal(await page.getByRole('textbox', { name: 'Время начала' }).inputValue(), '09:00');
+  await page.getByRole('textbox', { name: 'Время начала' }).fill('09:15');
+  await click(page, 'Далее');
+  await show(page, /Отправка недоступна для данного кода/);
+  assert.equal(await button(page, 'Подтвердить запись').count(), 0);
+  await back(page);
   await screenshot(page, '03-availability');
   await click(page, 'Выбрать 13.12.2026, 09:00');
   await show(page, 'Время только проверено, запись ещё не создана.');
@@ -259,6 +271,22 @@ test('контрольная запись: каталог, один synthetic PO
   await screenshot(page, '05-visits');
   await click(page, /13\.12\.2026, 09:00/);
   await show(page, 'Визит №19 · MyDoc');
+  const sameVisit = origin + '/api/booking/test-visit?branchId=7&appointmentId=19';
+  const forCode = (code) => ({ headers: { Authorization: 'Bearer ' + code } });
+  assert.equal((await fetch(sameVisit, forCode(patientCode))).status, 200);
+  assert.equal((await fetch(sameVisit, forCode(doctorCode))).status, 200);
+  const doctorSchedule = await fetch(origin + '/api/booking/test-visit/schedule', forCode(doctorCode)).then((r) => r.json());
+  assert.ok(doctorSchedule.visits.some(({ appointmentId }) => appointmentId === 19));
+  const doctor = await open(t);
+  await enter(doctor, doctorCode, 'Расписание');
+  await click(doctor, '13.12.2026');
+  await click(doctor, /13\.12\.2026, 09:00/);
+  await show(doctor, 'Визит №19 · MyDoc');
+  await click(doctor, 'Заполнить протокол');
+  await doctor.getByLabel('Заключение', { exact: true }).fill('Протокол именно нового визита.');
+  await doctor.getByLabel('Рекомендации', { exact: true }).fill('Рекомендации сохранены локально.');
+  await click(doctor, 'Сохранить протокол');
+  await show(doctor, 'Заключение: Протокол именно нового визита.');
   const write = calls.filter(({ method }) => method === 'POST');
   assert.deepEqual(write, [{ name: 'appointments', method: 'POST', query: {}, body: { branch_id: 7, master_id: 333,
     service_ids: '101', day: day2, time_from: '09:00', country_id: 1, source: 57, cl_id: 303 } }]);
@@ -266,10 +294,12 @@ test('контрольная запись: каталог, один synthetic PO
   routes.close();
   start();
   const independent = await open(t);
-  await enter(independent);
+  await enter(independent, patientCode);
   await click(independent, 'Визиты');
   await click(independent, /13\.12\.2026, 09:00/);
   await show(independent, 'Визит №19 · MyDoc');
+  await show(independent, 'Заключение: Протокол именно нового визита.');
+  await show(independent, 'Рекомендации: Рекомендации сохранены локально.');
   await submit(dispatchCode, { ...selection, patientId: 777, sourceId: 777 });
   assert.equal(calls.filter(({ method }) => method === 'POST').length, 1);
 });
@@ -482,7 +512,7 @@ for (const live of [false, true]) {
         const staff = (await (await fetch(new URL(root + '/' + visit.serviceId + '/staff', liveApi))).json()).staff;
         const selectedDoctor = staff.find(({ id }) => id === visit.staffId);
         await page.route('**/api/branches**', relay);
-        await click(page, 'Записаться на приём');
+        await click(page, 'Посмотреть свободные окна');
         await click(page, selectedBranch.name);
         await click(page, selectedService.name);
         await click(page, selectedDoctor.name);
@@ -529,7 +559,10 @@ for (const live of [false, true]) {
       await show(page, 'Заключение: Контрольный учебный текст');
       assert.equal(store.read([visit.branchId, visit.appointmentId, visit.patientId]).revision, 1);
       assert.equal(store.read([999, visit.appointmentId, visit.patientId]).revision, 0);
-      assert.ok(calls.every(([route, , options]) => route === 'journal' && options === undefined));
+      assert.ok(calls.every(([route, query, options]) => options === undefined && query.branch_id === visit.branchId &&
+        (route === 'journal' && query.patient_id === visit.patientId ||
+          route === 'patients' && query.id === visit.patientId ||
+          route === 'worktime' && query.doc_id === visit.staffId)));
     });
 }
 
@@ -575,39 +608,61 @@ test('гостевые экраны читают живой каталог', { s
     return response.json();
   }
   const { branches } = await read('/api/branches');
-  assert.ok(branches.length >= 1);
-  const clinic = branches.find((item) => item.id === 2) ?? branches[0];
-  const root = '/api/branches/' + clinic.id + '/online-services';
-  const { services } = await read(root);
-  const onlineService = services.find((item) => item.id === 9413) ?? services[0];
-  assert.ok(onlineService);
-  const { staff: doctors } = await read(root + '/' + onlineService.id + '/staff');
-  assert.ok(doctors.length);
-  const page = await open(t);
-  page.setDefaultTimeout(25_000);
-  await page.route('**/api/**', async (route) => {
-    assert.equal(route.request().method(), 'GET');
-    const request = new URL(route.request().url());
-    const response = await fetch(new URL(request.pathname + request.search, api), {
-      signal: AbortSignal.timeout(15_000),
+  for (const branchId of [2, 19]) {
+    const clinic = branches.find(({ id }) => id === branchId);
+    assert.ok(clinic);
+    const root = '/api/branches/' + clinic.id + '/online-services';
+    const { services } = await read(root);
+    const onlineService = services.find((item) => item.id === 9413) ?? services[0];
+    assert.ok(onlineService);
+    const { staff: doctors } = await read(root + '/' + onlineService.id + '/staff');
+    assert.ok(doctors.length);
+    const page = await open(t);
+    page.setDefaultTimeout(25_000);
+    await page.route('**/api/**', async (route) => {
+      assert.equal(route.request().method(), 'GET');
+      const request = new URL(route.request().url());
+      const response = await fetch(new URL(request.pathname + request.search, api), {
+        signal: AbortSignal.timeout(15_000),
+      });
+      await route.fulfill({ status: response.status, json: await response.json() });
     });
-    await route.fulfill({ status: response.status, json: await response.json() });
-  });
-  await click(page, 'Найти время приёма');
-  await click(page, clinic.name);
-  if (onlineService.id === 9413 && onlineService.minCost === 10000 && onlineService.maxCost === 15000) {
-    await show(page, /10\s000–15\s000 ₸/);
+    await click(page, 'Найти время приёма');
+    await click(page, clinic.name);
+    if (onlineService.id === 9413 && onlineService.minCost === 10000 && onlineService.maxCost === 15000) {
+      await show(page, /10\s000–15\s000 ₸/);
+    }
+    await click(page, onlineService.name);
+    const reading = page.waitForResponse((response) => /\/windows(?:\?|$)/.test(response.url()));
+    await click(page, doctors[0].name);
+    const response = await reading;
+    assert.equal(response.status(), 200);
+    const payload = await response.json();
+    assert.ok(Array.isArray(payload.availability.windows));
+    assert.equal(payload.availability.branchId, clinic.id);
+    assert.equal(payload.availability.cost, doctors[0].cost);
+    await show(page, 'Свободные окна');
+    assert.equal(await button(page, 'Подтвердить запись').count(), 0);
   }
-  await click(page, onlineService.name);
-  const reading = page.waitForResponse((response) => /\/windows(?:\?|$)/.test(response.url()));
-  await click(page, doctors[0].name);
-  const response = await reading;
-  assert.equal(response.status(), 200);
-  const payload = await response.json();
-  assert.ok(Array.isArray(payload.availability.windows));
-  assert.equal(payload.availability.cost, doctors[0].cost);
-  await show(page, 'Свободные окна');
-  assert.equal(await button(page, 'Подтвердить запись').count(), 0);
+});
+
+test('обе роли показывают один кабинет для учебного визита без сохранённого врача', async (t) => {
+  const codes = workspaces.create();
+  const seeded = await fetch(origin + '/api/demo/visits', { method: 'POST',
+    headers: { Authorization: 'Bearer ' + codes.patient, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clinicId: 'north', day: bookedDay, time: '09:30' }),
+  });
+  assert.equal(seeded.status, 200);
+  const patient = await open(t);
+  const doctor = await open(t);
+  await openShared(patient, codes.patient);
+  await show(patient, 'Терапевт · Каб. 204');
+  await openShared(doctor, codes.doctor);
+  await show(doctor, /Первичный приём терапевта · Каб\. 204/);
+  await click(doctor, /^09:30, Сериков Азамат Нурланович/);
+  await click(doctor, 'Заполнить протокол');
+  await show(doctor, 'Сохранить протокол');
+  assert.equal(await doctor.getByText('Подписать протокол', { exact: true }).count(), 0);
 });
 
 test('независимые кабинеты обмениваются записью и сохранённым протоколом', async (t) => {

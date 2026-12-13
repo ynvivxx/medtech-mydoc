@@ -283,26 +283,34 @@ function CatalogStatus({ state, retry, empty, previousReadAt, emptyIcon = 'calen
   );
 }
 
-export function CatalogScreen({ onBack, onBranch, forAvailability = false, bottomTabs }: {
+export function CatalogScreen({ onBack, onBranch, forAvailability = false, bottomTabs, approvedBranchId }: {
   onBack: () => void;
   onBranch: (branch: CatalogBranch) => void;
   forAvailability?: boolean;
   bottomTabs?: boolean;
+  approvedBranchId?: number;
 }) {
   const { state, displayed, previousReadAt, retry } = useCatalog('/api/branches', 'branches');
 
   return (
-    <Page title={bottomTabs ? 'Куда хотите записаться?' : 'Выберите филиал'} badge="Данные MyDoc" onBack={onBack} bottomTabs={bottomTabs}>
+    <Page title="Выберите филиал" badge="Данные MyDoc" onBack={onBack} bottomTabs={bottomTabs}>
+      {forAvailability && bottomTabs && <Text style={ui.muted}>{approvedBranchId
+        ? 'Код ограничен одной отправкой в согласованный филиал, к указанному врачу и на заданное время. Остальные окна доступны для просмотра.'
+        : 'В этом кабинете можно посмотреть цены и свободные окна. Создание визита недоступно.'}</Text>}
       <CatalogStatus state={state} retry={retry} previousReadAt={previousReadAt} empty="Нет доступных филиалов." emptyIcon="business-outline" />
       {displayed.length > 0 && (
         <View style={styles.group}>
           {displayed.map((item, index) => (
             <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name}
-              accessibilityHint={forAvailability ? 'Открывает услуги для онлайн-записи' : 'Открывает список услуг филиала'}
+              accessibilityHint={item.id === approvedBranchId ? 'Филиал согласованной записи' :
+                forAvailability ? 'Открывает услуги и свободное время' : 'Открывает список услуг филиала'}
               onPress={() => onBranch(item)}
               style={({ pressed }) => [styles.branch, index > 0 && styles.separator, pressed && ui.rowPressed]}>
               <Icon name="business-outline" size={18} color={colors.muted} />
-              <Text style={[ui.body, styles.branchName]}>{item.name}</Text>
+              <View style={styles.branchName}>
+                <Text style={ui.body}>{item.name}</Text>
+                {item.id === approvedBranchId && <Text style={ui.caption}>Филиал согласованной записи</Text>}
+              </View>
               <Text accessibilityElementsHidden importantForAccessibility="no" style={ui.buttonLabel}>›</Text>
             </Pressable>
           ))}
@@ -312,13 +320,14 @@ export function CatalogScreen({ onBack, onBranch, forAvailability = false, botto
   );
 }
 
-export function CatalogServices({ branch, online = false, onBack, onOnline, onService, bottomTabs }: {
+export function CatalogServices({ branch, online = false, onBack, onOnline, onService, bottomTabs, approvedServiceId }: {
   branch: CatalogBranch;
   online?: boolean;
   onBack: () => void;
   onOnline: () => void;
   onService: (service: CatalogBranch) => void;
   bottomTabs?: boolean;
+  approvedServiceId?: number;
 }) {
   const resource = online ? 'online-services' : 'services';
   const { state, displayed, totalCount, previousReadAt, retry, loadNext } = useCatalog(
@@ -346,7 +355,8 @@ export function CatalogServices({ branch, online = false, onBack, onOnline, onSe
         </View>
       )}
       renderItem={({ item, index }) => online ? (
-        <ChoiceRow title={item.name} subtitle={servicePriceLabel(item)} icon="medkit-outline" separated={index > 0} onPress={() => onService(item)} />
+        <ChoiceRow title={item.name} subtitle={servicePriceLabel(item)} mark={item.id === approvedServiceId ? 'Услуга согласованной записи' : undefined}
+          icon="medkit-outline" separated={index > 0} onPress={() => onService(item)} />
       ) : (
         <View style={[styles.service, index > 0 && styles.separator]}>
           <Text style={ui.body}>{item.name}</Text>
@@ -360,17 +370,18 @@ export function CatalogServices({ branch, online = false, onBack, onOnline, onSe
   );
 }
 
-function ChoiceRow({ title, subtitle, icon, separated, selected, onPress }: {
-  title: string; subtitle?: string; icon: IconName; separated: boolean; selected?: boolean; onPress: () => void;
+function ChoiceRow({ title, subtitle, mark, icon, separated, selected, onPress }: {
+  title: string; subtitle?: string; mark?: string; icon: IconName; separated: boolean; selected?: boolean; onPress: () => void;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={title}
+    <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityHint={mark}
       accessibilityState={selected === undefined ? undefined : { selected }} onPress={onPress}
       style={({ pressed }) => [styles.branch, styles.choiceSurface, separated && styles.separator, (pressed || selected) && ui.rowPressed]}>
       <Icon name={icon} size={18} color={colors.muted} />
       <View style={styles.branchName}>
         <Text style={ui.body}>{title}</Text>
         {subtitle && <Text style={ui.muted}>{subtitle}</Text>}
+        {mark && <Text style={ui.caption}>{mark}</Text>}
       </View>
       <Text accessibilityElementsHidden importantForAccessibility="no" style={ui.buttonLabel}>{selected ? '✓' : '›'}</Text>
     </Pressable>
@@ -381,12 +392,13 @@ function servicePath(branch: CatalogBranch, service: CatalogBranch) {
   return '/api/branches/' + branch.id + '/online-services/' + service.id + '/staff';
 }
 
-export function CatalogStaff({ branch, service, onBack, onStaff, bottomTabs }: {
+export function CatalogStaff({ branch, service, onBack, onStaff, bottomTabs, approvedStaffId }: {
   branch: CatalogBranch;
   service: CatalogBranch;
   onBack: () => void;
   onStaff: (staff: CatalogBranch) => void;
   bottomTabs?: boolean;
+  approvedStaffId?: number;
 }) {
   const { state, displayed, retry } = useCatalog(servicePath(branch, service), 'staff', branch.id, false);
   return (
@@ -395,7 +407,8 @@ export function CatalogStaff({ branch, service, onBack, onStaff, bottomTabs }: {
       {displayed.length > 0 && (
         <View style={styles.group}>
           {displayed.map((item, index) => (
-            <ChoiceRow key={item.id} title={item.name} subtitle={formatMyDocMoney(item.cost) ?? 'Цена у врача не указана'} icon="person-outline"
+            <ChoiceRow key={item.id} title={item.name} subtitle={formatMyDocMoney(item.cost) ?? 'Цена у врача не указана'}
+              mark={item.id === approvedStaffId ? 'Врач согласованной записи' : undefined} icon="person-outline"
               separated={index > 0} onPress={() => onStaff(item)} />
           ))}
         </View>
@@ -410,6 +423,7 @@ type WindowSelection = {
   testReceipt?: VisitSelection;
   testBooking?: VisitSelection & { canSubmit: boolean };
   testBookingCode?: string;
+  testMode?: boolean;
   onOpenTestVisit?: () => void;
   onOpenVisits?: () => void;
   onOpenVisit?: (appointmentId: number) => void;
@@ -485,7 +499,7 @@ function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, on
   const relatedBooking = testBooking?.branchId === branch.id && testBooking.serviceId === service.id &&
     testBooking.staffId === staff.id ? testBooking : undefined;
   if (review) return <BookingReview branch={branch} service={service} staff={staff} path={windowPath}
-    bookingSession={bookingSession} testReceipt={relatedVisit} onOpenTestVisit={onOpenTestVisit}
+    bookingSession={bookingSession} testMode={!!testReceipt} testReceipt={relatedVisit} onOpenTestVisit={onOpenTestVisit}
     testBooking={relatedBooking} testBookingCode={testBookingCode} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit}
     day={review.day} time={review.time} onBack={onBack} bottomTabs={bottomTabs} />;
 
@@ -497,8 +511,11 @@ function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, on
       <Text style={ui.heading}>{staff.name}</Text>
       {state.kind === 'ready' && <Text style={ui.body}>{doctorPriceLabel(availability?.cost)}</Text>}
       {relatedVisit && onOpenTestVisit && <Action label="Открыть подтверждённый визит MyDoc" onPress={onOpenTestVisit} />}
-      {relatedBooking && <Action label={'Выбрать ' + relatedBooking.day.split('-').reverse().join('.') + ', ' + relatedBooking.time}
-        onPress={() => onReview(relatedBooking.day, relatedBooking.time)} />}
+      {relatedBooking && <>
+        <Text style={ui.caption}>{relatedBooking.canSubmit ? 'Согласованное время тестовой записи' : 'Согласованное время для проверки статуса'}</Text>
+        <Action label={'Выбрать ' + relatedBooking.day.split('-').reverse().join('.') + ', ' + relatedBooking.time}
+          onPress={() => onReview(relatedBooking.day, relatedBooking.time)} />
+      </>}
       {choices.length > 0 && (
         <ScrollView horizontal contentContainerStyle={styles.dates}
           keyboardShouldPersistTaps="handled" accessibilityLabel="Дни приёма">
@@ -543,7 +560,7 @@ function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, on
   );
 }
 
-function BookingReview({ branch, service, staff, bookingSession, testReceipt, onOpenTestVisit, testBooking, testBookingCode, onOpenVisits, onOpenVisit, bottomTabs,
+function BookingReview({ branch, service, staff, bookingSession, testMode, testReceipt, onOpenTestVisit, testBooking, testBookingCode, onOpenVisits, onOpenVisit, bottomTabs,
   path, day, time, onBack }: WindowSelection & {
   path: string;
   day: string;
@@ -569,13 +586,15 @@ function BookingReview({ branch, service, staff, bookingSession, testReceipt, on
       {testReceipt?.day === day && testReceipt.time === time && onOpenTestVisit ?
         <Action label="Открыть подтверждённый визит MyDoc" onPress={onOpenTestVisit} /> :
         control && testBookingCode ? <>
-          <Text style={ui.muted}>Запись доступна для тестовой карточки.</Text>
+          <Text style={ui.muted}>{control.canSubmit
+            ? 'Отправка разрешена только для этого тестового визита.'
+            : 'Для выбранного тестового визита доступна проверка статуса.'}</Text>
           <BookingConfirmation session={testBookingCode} available={available && control.canSubmit}
-            onRefreshQuote={retry} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit} selection={selection} />
+            onRefreshQuote={retry} onChooseTime={onBack} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit} selection={selection} />
         </> : bookingSession ? <BookingConfirmation session={bookingSession} available={available}
-        onRefreshQuote={retry} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit} selection={selection} />
-        : <>{!testReceipt && <Text style={ui.muted}>Время только проверено, запись ещё не создана.</Text>}
-          <Text style={ui.muted}>{testReceipt
+        onRefreshQuote={retry} onChooseTime={onBack} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit} selection={selection} />
+        : <>{!testMode && <Text style={ui.muted}>Время только проверено, запись ещё не создана.</Text>}
+          <Text style={ui.muted}>{testMode
             ? 'Время только проверено, визит не создан. Отправка недоступна для данного кода.'
             : 'Визит не создан. Для отправки записи нужен подтверждённый вход пациента.'}</Text></>}
     </Page>

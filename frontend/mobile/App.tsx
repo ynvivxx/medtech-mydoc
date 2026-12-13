@@ -58,6 +58,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
   const [localVisits, setLocalVisits] = useState<readonly Visit[]>([]);
   const [shared, setShared] = useState<(DemoSnapshot & { code: string })>();
   const [testVisitSession, setTestVisitSession] = useState<TestVisitSession>();
+  const approvedBooking = testVisitSession?.receipt.booking;
   const [scheduleDay, setScheduleDay] = useState('');
   const [recordTab, setRecordTab] = useState<CabinetRecordTab>('protocols');
   const [bookingDraft, setBookingDraft] = useState<BookingDraft & { selection: string }>();
@@ -334,7 +335,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
       );
 
     case 'booking': {
-      if (myDocCabinet) return withTabs('booking', <CatalogScreen onBack={back} forAvailability bottomTabs
+      if (myDocCabinet) return withTabs('booking', <CatalogScreen onBack={back} forAvailability bottomTabs approvedBranchId={approvedBooking?.branchId}
         onBranch={(branch) => {
           keepDraftFor(branch.id);
           go({ screen: 'catalog-services', branch, online: true });
@@ -453,7 +454,8 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
       return role === 'patient' && dashboard ? <DemoBillingScreen clinicId={clinic.id} onBack={back} /> : null;
 
     case 'mydoc-payments':
-      return myDocCabinet && role === 'patient' && testVisitSession ? <MyDocPayments code={testVisitSession.code} onBack={back} /> : null;
+      return myDocCabinet && role === 'patient' && testVisitSession ? <MyDocPayments code={testVisitSession.code}
+        clinic={connected.names.clinic ?? 'Филиал ' + testVisitSession.receipt.branchId} onBack={back} /> : null;
 
     case 'visit': {
       const visit = clinicVisits.find((item) => item.id === route.id);
@@ -518,6 +520,7 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
           branch={route.branch}
           online={route.online}
           bottomTabs={myDocCabinet}
+          approvedServiceId={approvedBooking?.branchId === route.branch.id ? approvedBooking?.serviceId : undefined}
           onBack={back}
           onOnline={() => go({ screen: 'catalog-services', branch: route.branch, online: true })}
           onService={(service) => {
@@ -533,6 +536,8 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
           branch={route.branch}
           service={route.service}
           bottomTabs={myDocCabinet}
+          approvedStaffId={approvedBooking?.branchId === route.branch.id && approvedBooking?.serviceId === route.service.id
+            ? approvedBooking?.staffId : undefined}
           onBack={back}
           onStaff={(staff) => {
             if (myDocCabinet) keepDraftFor(route.branch.id, route.service.id, staff.id);

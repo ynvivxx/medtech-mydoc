@@ -21,17 +21,32 @@ export function createMyDocRequest({ token, baseUrl, fetcher = fetch, pause = wa
 
   let queue = Promise.resolve();
   let lastRequest = -Infinity;
+  const reads = new Map();
 
-
-  return function request(path, params, { body, acceptRejection = false } = {}) {
+  return function request(path, params, { body, method = body === undefined ? 'GET' : 'POST', acceptRejection = false } = {}) {
+    const url = new URL(path, base);
+    if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname) || url.username || url.password ||
+        !['GET', 'POST', 'PATCH', 'DELETE'].includes(method) ||
+        ((method === 'GET' || method === 'DELETE') !== (body === undefined))) {
+      return Promise.reject(new Error('Недопустимый запрос к MyDoc.'));
+    }
+    url.search = new URLSearchParams(params).toString();
+    const sorted = new URLSearchParams(url.search);
+    sorted.sort();
+    const key = method === 'GET' ? JSON.stringify([url.pathname, sorted.toString(), acceptRejection]) : undefined;
+    if (key) {
+      const existing = reads.get(key);
+      if (existing) return existing;
+    } else {
+      // Reads queued after a write must observe that write, not join an older read.
+      reads.clear();
+    }
     const task = queue.then(async () => {
       const delay = 2_000 - (now() - lastRequest);
       if (delay > 0) await pause(Math.ceil(delay));
       lastRequest = now();
-      const url = new URL(path, base);
-      url.search = new URLSearchParams(params).toString();
       const response = await fetcher(url, {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: {
           Authorization: token.trim(), Accept: 'application/json',
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -48,6 +63,11 @@ export function createMyDocRequest({ token, baseUrl, fetcher = fetch, pause = wa
       return result;
     });
     queue = task.catch(() => {});
+    if (key) {
+      reads.set(key, task);
+      const remove = () => { if (reads.get(key) === task) reads.delete(key); };
+      void task.then(remove, remove);
+    }
     return task;
   };
 }

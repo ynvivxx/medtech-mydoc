@@ -11,6 +11,7 @@ const protocolPath = path + '/protocol';
 const schedulePath = path + '/schedule';
 const contextPath = path + '/context';
 const paymentsPath = path + '/payments';
+const checkPath = paymentsPath + '/check';
 const digest = (value) => createHash('sha256').update(value).digest();
 const validCode = /^[A-Za-z0-9_-]{43}$/;
 const validId = (value) => Number.isSafeInteger(value) && value > 0;
@@ -82,7 +83,7 @@ async function readProtocol(req) {
   return { fields, revision: value.revision };
 }
 
-// The operator provisions already created synthetic visits for the same card, clinician and branch.
+// The operator provisions already created synthetic visits for the same card and branch.
 export function createTestVisit(request, { code, doctorCode, protocols, booking, appointmentId, patientId, branchId, staffId,
   serviceId, day, time, duration, additional = [] }) {
   if (!validCode.test(code ?? '') || ![patientId, branchId, staffId].every(validId) ||
@@ -93,64 +94,113 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
   const proof = digest(code);
   const doctorProof = doctorCode ? digest(doctorCode) : null;
   const visits = new Map();
-  for (const visit of [{ appointmentId, serviceId, day, time, duration }, ...additional]) {
+  for (const visit of [{ appointmentId, serviceId, staffId, day, time, duration }, ...additional]) {
+    const assignedStaff = visit?.staffId === undefined ? staffId : visit.staffId;
     if (!visit || ![visit.appointmentId, visit.serviceId, visit.duration].every(validId) ||
-        visits.has(visit.appointmentId) || !isDate(visit.day) || visit.duration > 86_400 ||
+        !validId(assignedStaff) || visits.has(visit.appointmentId) || !isDate(visit.day) || visit.duration > 86_400 ||
         !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(visit.time ?? '')) throw new Error('Invalid synthetic visit selection');
     const { appointmentId, serviceId, day, time, duration } = visit;
-    visits.set(appointmentId, { appointmentId, branchId, serviceId, staffId, day, time, duration });
+    visits.set(appointmentId, { appointmentId, branchId, serviceId, staffId: assignedStaff, day, time, duration });
   }
-  const scheduleEnabled = visits.size > 1;
-
   async function confirmVisit(visit) {
     const result = await request('journal', { id: visit.appointmentId, branch_id: branchId, patient_id: patientId });
     const row = result?.Data?.[0];
     if (!completeJournal(result) || result.Data.length !== 1 || row?.id !== visit.appointmentId ||
-      !journalMatches(row, { branch_id: branchId, cl_id: patientId, master_id: staffId,
+      !journalMatches(row, { branch_id: branchId, cl_id: patientId, master_id: visit.staffId,
         service_ids: String(visit.serviceId), day: visit.day, time_from: visit.time }, visit.duration)) return null;
     return { ...visit, journalStatus: [1, 2, 3, 4, 5].includes(row.status) ? row.status : undefined,
       journalCost: myDocPrice(row.details.find(({ detail_status }) => detail_status === 1)?.cost) };
   }
 
-  async function readSchedule(json) {
-    const results = await Promise.allSettled([...visits.values()].map(confirmVisit));
-    const confirmed = results.flatMap((result) => result.status === 'fulfilled' && result.value ? [{ ...result.value,
-      hasLocalProtocol: !!protocols?.read([branchId, result.value.appointmentId, patientId]).fields }] : []);
-    confirmed.sort((a, b) => a.day.localeCompare(b.day) || a.time.localeCompare(b.time));
-    return json(200, { visits: confirmed, unavailable: visits.size - confirmed.length });
+  const protocolKey = (visit) => [branchId, visit.appointmentId, patientId];
+
+  async function confirmedBooking(role) {
+    if (!booking || (role === 'doctor' && booking.staffId !== staffId)) return { unavailable: false };
+    const result = await booking.confirmedVisit();
+    if (result.visit && result.visit.branchId !== branchId) return { unavailable: true };
+    return result;
+  }
+
+  async function readSchedule(role, json) {
+    const allowed = [...visits.values()].filter((visit) => role === 'patient' || visit.staffId === staffId);
+    const [results, { visit: created, unavailable: creationUnknown }] = await Promise.all([
+      Promise.allSettled(allowed.map(confirmVisit)), confirmedBooking(role),
+    ]);
+    const confirmed = results.flatMap((result) => result.status === 'fulfilled' && result.value ? [result.value] : []);
+    const unavailable = allowed.length - confirmed.length + Number(creationUnknown);
+    if (created && !visits.has(created.appointmentId)) confirmed.push(created);
+    confirmed.sort((a, b) => a.day.localeCompare(b.day) || a.time.localeCompare(b.time) || a.appointmentId - b.appointmentId);
+    return json(200, { visits: confirmed.map((visit) => ({ ...visit,
+      hasLocalProtocol: !!protocols?.read(protocolKey(visit)).fields })), unavailable });
   }
 
   async function readContext(visit, json) {
-    if (!await confirmVisit(visit)) return json(409, { status: 'unknown' });
     const midnight = Date.parse(visit.day + 'T00:00:00+05:00') / 1000;
     const [card, worktime] = await Promise.allSettled([
       request('patients', { id: patientId, branch_id: branchId, limit: 2 }),
-      request('worktime', { branch_id: branchId, doc_id: staffId, day: midnight, page: 1, limit: 20 }),
+      request('worktime', { branch_id: branchId, doc_id: visit.staffId, day: midnight, page: 1, limit: 20 }),
     ]);
     const cardConfirmed = card.status === 'fulfilled' && completeJournal(card.value) && card.value.Data.length === 1 &&
       card.value.Data[0]?.id === patientId && card.value.Data[0].branch_id === branchId;
-    const windows = worktime.status === 'fulfilled' ? doctorWorktime(worktime.value, { branchId, staffId, midnight }) : null;
+    const windows = worktime.status === 'fulfilled' ? doctorWorktime(worktime.value, { branchId, staffId: visit.staffId, midnight }) : null;
     return json(200, { cardConfirmed, windows });
   }
 
+  async function paymentRows(record_id, paymentId) {
+    const result = await request('journalpayments', { branch_id: branchId, client_id: patientId, record_id, status: 1,
+      ...(paymentId ? { id: paymentId } : {}) });
+    if (!completeJournal(result) || (paymentId && result.Data.length > 1) || result.Data.some((row) =>
+      row?.branch_id !== branchId || row.client_id !== patientId || row.record_id !== record_id ||
+      row.status !== 1 || !validId(row.id) || (paymentId && row.id !== paymentId))) {
+      throw new Error('Payment scope cannot be verified');
+    }
+    return result.Data;
+  }
+
   async function readPayments(json) {
-    const lists = await Promise.all([...visits.keys()].map(async (record_id) => {
-      const result = await request('journalpayments', { branch_id: branchId, client_id: patientId, record_id, status: 1 });
-      if (!completeJournal(result) || result.Data.some((row) => row?.branch_id !== branchId ||
-          row.client_id !== patientId || row.record_id !== record_id || row.status !== 1 || !validId(row.id))) {
-        throw new Error('Payment scope cannot be verified');
-      }
-      return result.Data;
-    }));
-    return json(200, { payments: lists.flat().map((row) => ({
+    const { visit: created, unavailable } = await confirmedBooking('patient');
+    if (unavailable) throw new Error('Payment scope cannot be verified');
+    const ids = new Set(visits.keys());
+    if (created) ids.add(created.appointmentId);
+    const rows = (await Promise.all([...ids].map((id) => paymentRows(id)))).flat();
+    if (new Set(rows.map(({ id }) => id)).size !== rows.length) throw new Error('Duplicate payment');
+    return json(200, { payments: rows.map((row) => ({
       id: row.id, appointmentId: row.record_id, amount: myDocPrice(row.money),
       operation: row.operation_type === 'income' || row.operation_type === 'refund' ? row.operation_type : undefined,
       hasCheck: validId(row.check_id),
     })) });
   }
 
+  async function readCheck(query, json) {
+    const visitId = Number(query.get('appointmentId'));
+    const paymentId = Number(query.get('paymentId'));
+    if (query.size !== 2 || ![visitId, paymentId].every(validId) ||
+        query.get('appointmentId') !== String(visitId) || query.get('paymentId') !== String(paymentId) ||
+        (!visits.has(visitId) && (await confirmedBooking('patient')).visit?.appointmentId !== visitId)) {
+      return json(403, { status: 'forbidden' });
+    }
+    const [payment] = await paymentRows(visitId, paymentId);
+    if (!validId(payment?.check_id)) return json(200, { check: null });
+    const result = await request('paymentchecks', {
+      id: payment.check_id, branch_id: branchId, patient_id: patientId, status: 1, page: 1, limit: 2,
+    });
+    const rows = result?.Data;
+    const pagination = result?.Pagination;
+    if (result?.IsSuccess !== true || !Array.isArray(rows) || rows.length > 1 ||
+        pagination?.Page !== 1 || pagination.TotalCount !== rows.length ||
+        (rows.length ? pagination.TotalPages !== 1 : ![0, 1].includes(pagination.TotalPages))) {
+      throw new Error('Check scope cannot be verified');
+    }
+    if (!rows.length) return json(200, { check: null });
+    const [check] = rows;
+    if (check?.id !== payment.check_id || check.branch_id !== branchId ||
+        check.patient_id !== patientId || check.status !== 1) throw new Error('Check scope cannot be verified');
+    return json(200, { check: { id: check.id, number: typeof check.number === 'string' ? check.number : undefined,
+      amount: myDocPrice(check.money) } });
+  }
+
   return {
-    matches: (url) => [path, protocolPath, schedulePath, contextPath, paymentsPath].includes(url),
+    matches: (url) => [path, protocolPath, schedulePath, contextPath, paymentsPath, checkPath].includes(url),
     async handle(req, url, json) {
       const writing = url === protocolPath;
       if (req.method !== (writing ? 'POST' : 'GET')) return json(405, { status: 'unavailable' });
@@ -167,24 +217,18 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
         if (role !== 'patient' || query.size) return json(403, { status: 'forbidden' });
         try { return await readPayments(json); } catch { return json(503, { status: 'unavailable' }); }
       }
-      if (url === schedulePath) {
-        return scheduleEnabled && !query.size ? readSchedule(json) : json(403, { status: 'forbidden' });
+      if (url === checkPath) {
+        if (role !== 'patient') return json(403, { status: 'forbidden' });
+        try { return await readCheck(query, json); } catch { return json(503, { status: 'unavailable' }); }
       }
-      const selected = query.size ? visits.get(Number(query.get('appointmentId'))) : visits.get(appointmentId);
+      if (url === schedulePath) {
+        return !query.size ? readSchedule(role, json) : json(403, { status: 'forbidden' });
+      }
+      const selectedId = query.size ? Number(query.get('appointmentId')) : appointmentId;
       if (query.size && (query.size !== 2 || query.get('branchId') !== String(branchId) ||
           !validId(Number(query.get('appointmentId'))) ||
           query.get('appointmentId') !== String(Number(query.get('appointmentId'))))) return json(403, { status: 'forbidden' });
-      if (!selected) {
-        if (!bookingAccess || url !== path) return json(403, { status: 'forbidden' });
-        try {
-          const confirmed = await booking.details(access, Number(query.get('appointmentId')));
-          return confirmed ? json(200, { status: 'confirmed', ...confirmed,
-            journalCost: myDocPrice(confirmed.journalCost), role, protocol: { fields: null, revision: 0 } }) :
-            json(403, { status: 'forbidden' });
-        } catch { return json(503, { status: 'unavailable' }); }
-      }
-      if (url === contextPath && (!scheduleEnabled || !query.size)) return json(403, { status: 'forbidden' });
-      const protocolKey = [branchId, selected.appointmentId, patientId];
+      if (url === contextPath && !query.size) return json(403, { status: 'forbidden' });
       let draft;
       if (writing) {
         if (req.headers['content-type']?.split(';')[0] !== 'application/json') return json(415, { status: 'invalid' });
@@ -192,15 +236,20 @@ export function createTestVisit(request, { code, doctorCode, protocols, booking,
         if (!draft) return json(400, { status: 'invalid' });
       }
       try {
-        if (url === contextPath) return await readContext(selected, json);
-        const confirmed = await confirmVisit(selected);
+        const selected = visits.get(selectedId);
+        if (selected && role === 'doctor' && selected.staffId !== staffId) return json(403, { status: 'forbidden' });
+        const { visit: created } = selected ? {} : await confirmedBooking(role);
+        if (!selected && created?.appointmentId !== selectedId) return json(403, { status: 'forbidden' });
+        const confirmed = selected ? await confirmVisit(selected) : created;
         if (!confirmed) return json(409, { status: 'unknown' });
-        if (draft && !protocols.save(protocolKey, draft.fields, draft.revision)) {
+        if (url === contextPath) return await readContext(confirmed, json);
+        const key = protocolKey(confirmed);
+        if (draft && !protocols.save(key, draft.fields, draft.revision)) {
           return json(409, { status: 'protocol_conflict' });
         }
-        return json(200, { status: 'confirmed', ...confirmed, role, ...(scheduleEnabled ? { scheduleEnabled } : {}),
-          ...(bookingAccess ? { booking: await booking.state(access) } : {}),
-          protocol: protocols?.read(protocolKey) ?? { fields: null, revision: 0 } });
+        return json(200, { status: 'confirmed', ...confirmed, role, scheduleEnabled: true,
+          ...(bookingAccess && !query.size ? { booking: await booking.state(access) } : {}),
+          protocol: protocols?.read(key) ?? { fields: null, revision: 0 } });
       } catch {
         return json(503, { status: 'unavailable' });
       }
