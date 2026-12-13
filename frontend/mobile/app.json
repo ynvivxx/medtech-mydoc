@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "MyDoc",
+    "slug": "medtech-mydoc",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      "expo-system-ui",
+      "expo-sharing",
+      "expo-font"
+    ],
+    "ios": {
+      "bundleIdentifier": "kz.medtech.mydoc",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "kz.medtech.mydoc",
+      "adaptiveIcon": {
+        "backgroundColor": "#086A67",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "lang": "ru",
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

@@ -1,0 +1,52 @@
+name: Android review APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      catalog_url:
+        description: Public HTTPS URL of the review server
+        required: true
+        type: string
+      test_cabinet:
+        description: Show the code-protected test MyDoc cabinet
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: frontend/mobile
+    env:
+      EXPO_PUBLIC_CATALOG_URL: ${{ inputs.catalog_url }}
+      EXPO_PUBLIC_MYDOC_TEST_VISIT: ${{ inputs.test_cabinet && '1' || '0' }}
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify public catalogue from the build runner
+        run: node ../../scripts/check-review-url.mjs
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx expo prebuild --platform android --no-install
+      - name: Assemble Android review APK
+        working-directory: frontend/mobile/android
+        run: ./gradlew --no-daemon :app:assembleRelease
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MyDoc-android-review
+          path: frontend/mobile/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
