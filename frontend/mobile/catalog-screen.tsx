@@ -5,6 +5,8 @@ import { colors, radius, spacing } from './theme';
 import { Action, Icon, Page, PageHeader, ui, type IconName } from './ui';
 import { EmptyStateView } from './src/components/ui';
 import { BookingConfirmation } from './booking-confirmation';
+import { MyDocCodeForm } from './mydoc-code-form';
+import type { TestVisitSession } from './test-visit';
 import { formatMyDocMoney, servicePriceLabel, type MyDocPrice } from './mydoc-price';
 
 export type CatalogBranch = { id: number; name: string } & MyDocPrice;
@@ -423,8 +425,9 @@ type WindowSelection = {
   testReceipt?: VisitSelection;
   testBooking?: VisitSelection & { canSubmit: boolean };
   testBookingCode?: string;
-  testMode?: boolean;
   onOpenTestVisit?: () => void;
+  onBookingLogin?: (session: TestVisitSession) => void;
+  onOpenApprovedBooking?: () => void;
   onOpenVisits?: () => void;
   onOpenVisit?: (appointmentId: number) => void;
   bottomTabs?: boolean;
@@ -466,7 +469,8 @@ export function CatalogWindows({ onBack, onReview, review, draft, onDraftChange,
     onDate={(next) => setDraft({ date: next, time: '' })} review={review} onReview={onReview} onBack={onBack} />;
 }
 
-function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, onOpenTestVisit, testBooking, testBookingCode, onOpenVisits, onOpenVisit, bottomTabs,
+function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, onOpenTestVisit, testBooking, testBookingCode,
+  onBookingLogin, onOpenApprovedBooking, onOpenVisits, onOpenVisit, bottomTabs,
   date, time, onTime, knownDates, onDates, onDate, onBack, onReview, review }: WindowSelection & {
   date?: string;
   time: string;
@@ -499,8 +503,9 @@ function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, on
   const relatedBooking = testBooking?.branchId === branch.id && testBooking.serviceId === service.id &&
     testBooking.staffId === staff.id ? testBooking : undefined;
   if (review) return <BookingReview branch={branch} service={service} staff={staff} path={windowPath}
-    bookingSession={bookingSession} testMode={!!testReceipt} testReceipt={relatedVisit} onOpenTestVisit={onOpenTestVisit}
-    testBooking={relatedBooking} testBookingCode={testBookingCode} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit}
+    bookingSession={bookingSession} signedIn={!!testReceipt} testReceipt={relatedVisit} onOpenTestVisit={onOpenTestVisit}
+    testBooking={testBooking} testBookingCode={testBookingCode} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit}
+    onBookingLogin={onBookingLogin} onOpenApprovedBooking={onOpenApprovedBooking}
     day={review.day} time={review.time} onBack={onBack} bottomTabs={bottomTabs} />;
 
   const currentDay = date ?? availability?.day;
@@ -560,16 +565,20 @@ function WindowsForDay({ branch, service, staff, bookingSession, testReceipt, on
   );
 }
 
-function BookingReview({ branch, service, staff, bookingSession, testMode, testReceipt, onOpenTestVisit, testBooking, testBookingCode, onOpenVisits, onOpenVisit, bottomTabs,
+function BookingReview({ branch, service, staff, bookingSession, signedIn, testReceipt, onOpenTestVisit, testBooking, testBookingCode,
+  onBookingLogin, onOpenApprovedBooking, onOpenVisits, onOpenVisit, bottomTabs,
   path, day, time, onBack }: WindowSelection & {
   path: string;
   day: string;
   time: string;
+  signedIn: boolean;
   onBack: () => void;
 }) {
+  const [showCode, setShowCode] = useState(false);
   const { state, retry } = useCatalog(path + '?date=' + day, 'availability', branch.id, false, service.id, staff.id);
   const available = state.kind === 'ready' && state.availability?.day === day && timeFits(state.availability, time);
-  const control = testBooking?.day === day && testBooking.time === time && testBookingCode ? testBooking : undefined;
+  const sameDoctor = testBooking?.branchId === branch.id && testBooking.serviceId === service.id && testBooking.staffId === staff.id;
+  const control = sameDoctor && testBooking.day === day && testBooking.time === time ? testBooking : undefined;
   const selection = { branchId: branch.id, serviceId: service.id, staffId: staff.id, day, time,
     quotedCost: state.kind === 'ready' ? state.availability?.cost ?? null : null };
 
@@ -593,10 +602,19 @@ function BookingReview({ branch, service, staff, bookingSession, testMode, testR
             onRefreshQuote={retry} onChooseTime={onBack} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit} selection={selection} />
         </> : bookingSession ? <BookingConfirmation session={bookingSession} available={available}
         onRefreshQuote={retry} onChooseTime={onBack} onOpenVisits={onOpenVisits} onOpenVisit={onOpenVisit} selection={selection} />
-        : <>{!testMode && <Text style={ui.muted}>Время только проверено, запись ещё не создана.</Text>}
-          <Text style={ui.muted}>{testMode
-            ? 'Время только проверено, визит не создан. Отправка недоступна для данного кода.'
-            : 'Визит не создан. Для отправки записи нужен подтверждённый вход пациента.'}</Text></>}
+        : <>
+          <Text style={ui.muted}>{available ? 'Время только проверено, запись ещё не создана.' : 'Запись ещё не создана.'}</Text>
+          {testBooking && onOpenApprovedBooking ? <>
+            <Text style={ui.muted}>Отправка недоступна для данного кода на выбранное время. Код действует только для согласованного тестового визита.</Text>
+            <Action label={sameDoctor ? 'Открыть согласованное время' : 'К согласованной записи'}
+              variant="primary" onPress={onOpenApprovedBooking} />
+          </> : onBookingLogin ? <>
+            <Text style={ui.muted}>Для отправки нужен отдельный код записи пациента.</Text>
+            {showCode ? <MyDocCodeForm booking onLogin={onBookingLogin} />
+              : <Action label={signedIn ? 'Ввести код записи' : 'Войти для записи'}
+                variant="primary" onPress={() => setShowCode(true)} />}
+          </> : <Text style={ui.muted}>Отправка записи в этой сессии недоступна.</Text>}
+        </>}
     </Page>
   );
 }

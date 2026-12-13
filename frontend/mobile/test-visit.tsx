@@ -60,6 +60,9 @@ export async function readVisit(code: string, scope?: VisitScope, draft?: { fiel
     if (response.status === 401 || response.status === 403) {
       throw new TestVisitError('Код не подходит. Проверьте его и попробуйте ещё раз.', 'code');
     }
+    if (response.status === 404 && !scope && !draft) {
+      throw new TestVisitError('На этом сервере тестовый кабинет MyDoc не настроен.', 'server');
+    }
     if (response.status === 409) {
       const failure = await response.json();
       if (failure.status === 'protocol_conflict') throw new TestVisitError('Протокол изменился. Обновите визит и сравните сохранённый текст с черновиком.', 'conflict');

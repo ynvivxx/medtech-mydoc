@@ -555,12 +555,32 @@ export default function App({ bookingSession }: { bookingSession?: string }) {
           service={route.service}
           staff={route.staff}
           bottomTabs={myDocCabinet}
-          draft={myDocCabinet && bookingDraft?.selection === selection ? bookingDraft : undefined}
-          onDraftChange={myDocCabinet ? (draft) => setBookingDraft({ ...draft, selection }) : undefined}
+          draft={bookingDraft?.selection === selection ? bookingDraft : undefined}
+          onDraftChange={(draft) => setBookingDraft({ ...draft, selection })}
           bookingSession={bookingSession}
           testReceipt={testVisitSession?.receipt}
           testBooking={testVisitSession?.receipt.booking}
           testBookingCode={testVisitSession?.receipt.booking ? testVisitSession.code : undefined}
+          onBookingLogin={testVisitEnabled && route.screen === 'catalog-review' && role === 'patient' ? (session) => {
+            setTestVisitSession(session);
+            setBookingDraft({ selection, date: route.day, time: route.time });
+            if (myDocCabinet) return;
+            reset({ screen: 'dashboard', role: 'patient', myDoc: true });
+            go({ screen: 'booking' });
+            go({ screen: 'catalog-services', branch: route.branch, online: true });
+            go({ screen: 'catalog-staff', branch: route.branch, service: route.service });
+            go({ ...route, screen: 'catalog-windows' });
+            go(route);
+          } : undefined}
+          onOpenApprovedBooking={approvedBooking && route.screen === 'catalog-review' ? () => {
+            if (approvedBooking.branchId === route.branch.id && approvedBooking.serviceId === route.service.id &&
+                approvedBooking.staffId === route.staff.id) {
+              setBookingDraft({ selection, date: approvedBooking.day, time: approvedBooking.time });
+              replace({ ...route, day: approvedBooking.day, time: approvedBooking.time });
+            } else {
+              selectConnectedTab('booking');
+            }
+          } : undefined}
           onOpenTestVisit={testVisitSession ? () => go({ screen: 'test-visit-details' }) : undefined}
           onOpenVisits={() => {
             if (myDocCabinet) { connected.refresh(); selectConnectedTab('visits'); }

@@ -1,11 +1,12 @@
-import { useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { useState } from 'react';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DOCTORS, QUICK_LOGIN_PRESETS, type QuickLoginPreset } from '../data/clinicalData';
 import { LiquidGlassSurface, SmartAvatar, StatusBadge } from '../components/ui';
-import { readVisit, TestVisitError, type TestVisitSession } from '../../test-visit';
-import { Action, Icon, ui } from '../../ui';
+import type { TestVisitSession } from '../../test-visit';
+import { MyDocCodeForm } from '../../mydoc-code-form';
+import { Action } from '../../ui';
 import { MEDIA } from '../theme/media';
 import { CARBON_THEME, FONTS, RADIUS, SPACING, TYPOGRAPHY } from '../theme/tokens';
 
@@ -33,33 +34,8 @@ export function AuthScreen({
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
   const artHeight = height < 470 || fontScale > 1.45 ? 0 : width < 360 || height < 660 ? 80 : 126;
-  const [code, setCode] = useState('');
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<{ message: string; connection?: boolean }>();
   const [showTraining, setShowTraining] = useState(false);
-  const locked = useRef(false);
-
-  async function signIn() {
-    if (!onMyDocLogin || locked.current) return;
-    const access = code.trim();
-    if (!/^[A-Za-z0-9_-]{43}$/.test(access)) {
-      setError({ message: 'Код не подходит. Проверьте его и попробуйте ещё раз.' });
-      return;
-    }
-    locked.current = true;
-    setPending(true);
-    setError(undefined);
-    try {
-      const receipt = await readVisit(access);
-      onMyDocLogin({ code: access, receipt });
-    } catch (failure) {
-      setError(failure instanceof TestVisitError ? { message: failure.message, connection: failure.reason === 'server' } :
-        { message: 'Не удалось подключиться. Проверьте интернет и повторите.', connection: true });
-    } finally {
-      locked.current = false;
-      setPending(false);
-    }
-  }
 
   return (
     <ScrollView
@@ -88,18 +64,7 @@ export function AuthScreen({
         style={[styles.heroArt, { height: artHeight }]} />}
       <Text accessibilityRole="header" style={styles.loginTitle}>Вход в MyDoc</Text>
       <Text style={styles.brandSubtitle}>Запись на приём, визиты и медкарта клиники.</Text>
-      <TextInput accessibilityLabel="Код доступа" placeholder="Код доступа" secureTextEntry
-        placeholderTextColor={CARBON_THEME.textSecondary} autoCapitalize="none" autoCorrect={false}
-        editable={!!onMyDocLogin && !pending} value={code} style={ui.input}
-        onChangeText={(value) => { setCode(value); setError(undefined); }} onSubmitEditing={() => void signIn()} />
-      <Action label={pending ? 'Входим…' : 'Войти'} variant="primary"
-        disabled={!onMyDocLogin || pending || !code.trim()} onPress={() => void signIn()} />
-      {pending && <ActivityIndicator accessibilityLabel="Проверяем код доступа" color={CARBON_THEME.textPrimary} />}
-      {error && <View style={styles.errorBox}>
-        <Icon name={error.connection ? 'cloud-offline-outline' : 'alert-circle-outline'}
-          size={19} color={CARBON_THEME.statusDangerText} />
-        <Text accessibilityRole="alert" style={styles.errorText}>{error.message}</Text>
-      </View>}
+      <MyDocCodeForm onLogin={onMyDocLogin} onPendingChange={setPending} />
       <Text style={styles.brandSubtitle}>{onMyDocLogin
         ? 'Тестовый доступ. Используйте код пациента или врача.'
         : 'В этой сборке вход в MyDoc недоступен.'}</Text>

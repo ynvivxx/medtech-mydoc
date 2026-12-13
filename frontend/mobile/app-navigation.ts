@@ -15,6 +15,10 @@ type WebNavigation<T> = {
   nextAfterBack?: { depth: number; route: T };
 };
 
+function historySession() {
+  return String(Date.now()) + ':' + Math.random();
+}
+
 export function useAppNavigation<T>(initialRoute: T) {
   const [routes, setRoutes] = useState([initialRoute]);
   const current = useRef(routes);
@@ -106,14 +110,20 @@ export function useAppNavigation<T>(initialRoute: T) {
       return () => subscription.remove();
     }
 
-    const session = String(Date.now()) + ':' + Math.random();
-    const browser: WebNavigation<T> = { session, frames: [current.current] };
+    const browser: WebNavigation<T> = { session: historySession(), frames: [current.current] };
     web.current = browser;
-    window.history.replaceState({ ...window.history.state, myDocSession: session, depth: 0 }, '');
+    window.history.replaceState({ ...window.history.state, myDocSession: browser.session, depth: 0 }, '');
 
     function onPop(event: PopStateEvent) {
       const depth = event.state?.depth;
-      if (event.state?.myDocSession !== session || typeof depth !== 'number') return;
+      if (event.state?.myDocSession !== browser.session) {
+        if (typeof event.state?.myDocSession === 'string' && current.current.length === 1) {
+          // Anchor new navigation at the current root after crossing a previous session's history.
+          window.history.replaceState({ ...event.state, myDocSession: browser.session, depth: 0 }, '');
+        }
+        return;
+      }
+      if (typeof depth !== 'number') return;
       const entry = browser.frames[depth];
       if (!entry) return;
       if (browser.restoring === depth) {
@@ -147,7 +157,10 @@ export function useAppNavigation<T>(initialRoute: T) {
   function reset(route: T) {
     const next = [route];
     if (web.current) {
+      web.current.session = historySession();
       web.current.frames = [next];
+      web.current.restoring = undefined;
+      web.current.nextAfterBack = undefined;
       window.history.replaceState({ ...window.history.state, myDocSession: web.current.session, depth: 0 }, '');
     }
     setDraftDirty(false);
